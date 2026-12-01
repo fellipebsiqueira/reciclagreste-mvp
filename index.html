@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ReciclAgreste — Sistema de Gestão de Reciclagem (MVP)</title>
+  <meta name="description" content="MVP do sistema ReciclAgreste para gestão de clientes PF/PJ, terceiros, funcionários, cargos, materiais recicláveis e ordens de serviço — IFPE Campus Garanhuns." />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+
+  <!-- ===================== TELA DE LOGIN (RF06) ===================== -->
+  <section id="login-screen" class="login-page" aria-label="Autenticação de usuário">
+    <div class="eco-orb eco-orb-1" aria-hidden="true"></div>
+    <div class="eco-orb eco-orb-2" aria-hidden="true"></div>
+    <div class="login-card fade-in">
+      <div class="brand-row">
+        <div class="brand-icon" aria-hidden="true">
+          <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="brand-title">ReciclAgreste</h1>
+          <p class="brand-sub">Sistema de Gestão de Reciclagem • IFPE Campus Garanhuns</p>
+        </div>
+      </div>
+
+      <p class="text-muted" style="margin:0 0 18px; font-size:13px;">
+        Acesse com suas credenciais ou utilize um dos perfis rápidos abaixo. Ao entrar pela primeira vez, um tutorial opcional explicará os primeiros passos.
+      </p>
+
+      <form id="login-form" style="display:flex; flex-direction:column; gap:14px;">
+        <div>
+          <label for="login-user" class="field-label">Usuário (login)</label>
+          <input id="login-user" class="input" type="text" required value="admin" placeholder="admin ou operador" />
+        </div>
+        <div>
+          <label for="login-pass" class="field-label">Senha</label>
+          <input id="login-pass" class="input" type="password" required value="1234" placeholder="Digite sua senha" />
+        </div>
+        <div id="login-error" class="alert-error hidden"></div>
+        <button type="submit" class="btn btn-primary btn-block">Entrar no Sistema</button>
+      </form>
+
+      <div class="demo-box">
+        <div style="font-size:12px; color:var(--ink-muted); font-weight:600;">Acesso rápido de demonstração (RF06):</div>
+        <div class="demo-grid">
+          <button type="button" class="demo-btn" onclick="quickLogin('admin')">
+            <strong>Administrador</strong>
+            <span>admin / 1234 • Acesso total</span>
+          </button>
+          <button type="button" class="demo-btn" onclick="quickLogin('operador')">
+            <strong>Operador</strong>
+            <span>operador / 1234 • Operações</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== APLICAÇÃO PRINCIPAL ===================== -->
+  <div id="app-shell" class="app-shell hidden">
+    <div id="sidebar-backdrop" class="sidebar-backdrop hidden" onclick="toggleMobileSidebar(false)"></div>
+
+    <aside id="sidebar" class="sidebar" aria-label="Menu principal">
+      <div class="sidebar-head">
+        <div style="display:flex; align-items:center; gap:10px; min-width:0;">
+          <div class="brand-icon" style="width:36px; height:36px; border-radius:10px;" aria-hidden="true">
+            <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+            </svg>
+          </div>
+          <div style="min-width:0;">
+            <div style="font-weight:800; font-size:14px;">ReciclAgreste</div>
+            <div style="font-size:11px; color:var(--sidebar-muted);">ADS 2º Período • IFPE</div>
+          </div>
+        </div>
+        <button class="btn btn-sm mobile-only" onclick="toggleMobileSidebar(false)" aria-label="Fechar menu">✕</button>
+      </div>
+
+      <nav id="main-nav" class="sidebar-nav"></nav>
+
+      <div class="sidebar-foot">
+        <button class="sidebar-help-btn" onclick="openHelpModal()">
+          <span style="width:20px; height:20px; border-radius:999px; background:var(--primary); display:inline-flex; align-items:center; justify-content:center; font-weight:800;">?</span>
+          Central de Ajuda e Tutoriais
+        </button>
+        <div class="user-row">
+          <div style="min-width:0;">
+            <div id="user-badge-name" class="truncate" style="font-size:12.5px; font-weight:700;">Administrador</div>
+            <div id="user-badge-role" style="font-size:11px; color:var(--sidebar-muted);">Administrador</div>
+          </div>
+          <button class="btn btn-sm" onclick="logout()">Sair</button>
+        </div>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="btn btn-sm mobile-only" onclick="toggleMobileSidebar(true)" aria-label="Abrir menu">☰</button>
+          <div style="min-width:0;">
+            <h2 id="page-title" class="topbar-title truncate">Painel Inicial</h2>
+            <p id="page-subtitle" class="topbar-sub truncate">Visão geral rápida das operações do ReciclAgreste</p>
+          </div>
+        </div>
+
+        <div class="topbar-right">
+          <div class="search-wrap">
+            <input id="global-search" class="input" type="search" placeholder="Busca rápida (nome, CPF, OS...)" oninput="handleGlobalSearch(this.value)" />
+            <div id="global-search-results" class="search-results hidden"></div>
+          </div>
+          <button id="btn-tutorial-top" class="btn" onclick="openTutorialPicker()">Tutorial</button>
+          <button id="btn-help-top" class="btn btn-primary" onclick="openHelpModal()">? Ajuda</button>
+        </div>
+      </header>
+
+      <!-- BANNER INTERATIVO DE TUTORIAL (OPCIONAL / PULÁVEL) -->
+      <div id="tutorial-banner" class="tutorial-banner hidden fade-in" role="region" aria-label="Tutorial guiado">
+        <div style="display:flex; align-items:flex-start; gap:12px; flex:1; min-width:220px;">
+          <span id="tut-badge" class="tut-pill">Fase 1 • 1/4</span>
+          <div>
+            <div id="tut-title" class="fw-bold" style="font-size:14px;"></div>
+            <p id="tut-desc" class="text-muted" style="margin:3px 0 0; font-size:12.5px;"></p>
+          </div>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <button id="tut-action-btn" class="btn btn-primary btn-sm" onclick="runTutorialStepAction()">Fazer agora</button>
+          <button id="tut-next-btn" class="btn btn-sm" onclick="nextTutorialStep()">Próximo passo →</button>
+          <button class="btn btn-ghost btn-sm" onclick="skipTutorial()">Pular tutorial</button>
+        </div>
+      </div>
+
+      <main id="page-content" class="page-content"></main>
+    </div>
+  </div>
+
+  <!-- ===================== MODAL GENÉRICO ===================== -->
+  <div id="modal-overlay" class="modal-overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-box fade-in">
+      <div class="modal-head">
+        <div style="min-width:0;">
+          <h3 id="modal-title" class="modal-title truncate"></h3>
+          <p id="modal-subtitle" class="modal-sub"></p>
+        </div>
+        <button class="btn btn-ghost btn-sm" onclick="closeModal()" aria-label="Fechar janela">✕</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <div id="toast-container" class="toast-stack" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
