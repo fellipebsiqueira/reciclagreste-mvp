@@ -49,18 +49,22 @@
         <button type="submit" class="btn btn-primary btn-block">Entrar no Sistema</button>
       </form>
 
-      <div class="demo-box">
-        <div style="font-size:12px; color:var(--ink-muted); font-weight:600;">Acesso rápido de demonstração (RF06):</div>
-        <div class="demo-grid">
-          <button type="button" class="demo-btn" onclick="quickLogin('admin')">
-            <strong>Administrador</strong>
-            <span>admin / 1234 • Acesso total</span>
-          </button>
-          <button type="button" class="demo-btn" onclick="quickLogin('operador')">
-            <strong>Operador</strong>
-            <span>operador / 1234 • Operações</span>
-          </button>
-        </div>
+        <div class="demo-box">
+          <div style="font-size:12px; color:var(--ink-muted); font-weight:600;">Acesso rápido para demonstração (RF06 + Permissões):</div>
+          <div class="demo-grid">
+            <button type="button" class="demo-btn" onclick="quickLogin('admin')">
+              <strong>Coordenador (Superior)</strong>
+              <span>admin / 1234 • Acesso total</span>
+            </button>
+            <button type="button" class="demo-btn" onclick="quickLogin('operador')">
+              <strong>Triagem (Operacional)</strong>
+              <span>operador / 1234 • Confirmações</span>
+            </button>
+            <button type="button" class="demo-btn" style="grid-column: span 2;" onclick="quickLogin('carlos')">
+              <strong>Motorista Coletor (Operacional)</strong>
+              <span>carlos / 1234 • Rota GPS, confirmar coleta e horários</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -96,9 +100,12 @@
         <div class="user-row">
           <div style="min-width:0;">
             <div id="user-badge-name" class="truncate" style="font-size:12.5px; font-weight:700;">Administrador</div>
-            <div id="user-badge-role" style="font-size:11px; color:var(--sidebar-muted);">Administrador</div>
+            <div id="user-badge-role" style="font-size:11px; color:var(--sidebar-muted);">Cargo Superior</div>
           </div>
-          <button class="btn btn-sm" onclick="logout()">Sair</button>
+          <div style="display:flex; gap:5px; flex-shrink:0;">
+            <button class="btn btn-sm" onclick="openSwitchProfileModal()" title="Alternar entre Cargo Superior e Operacional">Trocar</button>
+            <button class="btn btn-sm" onclick="logout()">Sair</button>
+          </div>
         </div>
       </div>
     </aside>

@@ -1,7 +1,8 @@
 /* ============================================================================
    ReciclAgreste — Lógica do MVP (Offline-Ready)
    IFPE Campus Garanhuns | ADS 2º Período | Banco de Dados I
-   Cobre RF01 a RF39 e as 12 tabelas normalizadas do diagrama .mwb
+   Cobre 100% dos RF01 a RF39, UC01 a UC39, 12 tabelas do .mwb,
+   Rota GPS (Google Maps / Waze) e Controle de Permissões por Cargo/Funcionário
    ============================================================================ */
 
 const STORAGE_KEY = 'reciclagreste_offline_db_v1';
@@ -18,7 +19,7 @@ function getSeedData() {
     Usuario: [
       { idUsuario: 1, tipoUsuario: 'FUNCIONARIO', login: 'admin' },
       { idUsuario: 2, tipoUsuario: 'FUNCIONARIO', login: 'operador' },
-      { idUsuario: 3, tipoUsuario: 'FUNCIONARIO', login: 'carlos.coleta' },
+      { idUsuario: 3, tipoUsuario: 'FUNCIONARIO', login: 'carlos' },
       { idUsuario: 4, tipoUsuario: 'CLIENTE_PF', login: null },
       { idUsuario: 5, tipoUsuario: 'CLIENTE_PF', login: null },
       { idUsuario: 6, tipoUsuario: 'CLIENTE_PJ', login: null },
@@ -26,14 +27,14 @@ function getSeedData() {
       { idUsuario: 8, tipoUsuario: 'TERCEIRO', login: null }
     ],
     Cargo: [
-      { idCargo: 1, nomeCargo: 'Motorista Coletor', valorSalario: 2450.00, descricao: 'Executa rotas de coleta de recicláveis e entrega/retirada de caçambas.' },
-      { idCargo: 2, nomeCargo: 'Operador de Triagem', valorSalario: 1850.00, descricao: 'Separação, pesagem, classificação e preparo dos lotes recicláveis.' },
-      { idCargo: 3, nomeCargo: 'Coordenador Operacional', valorSalario: 3600.00, descricao: 'Coordena ordens de serviço, atendimento PF/PJ e vendas de materiais.' }
+      { idCargo: 1, nomeCargo: 'Motorista Coletor', valorSalario: 2450.00, descricao: 'Executa rotas de coleta de recicláveis e entrega/retirada de caçambas.', nivelPermissao: 'OPERACIONAL' },
+      { idCargo: 2, nomeCargo: 'Operador de Triagem', valorSalario: 1850.00, descricao: 'Separação, pesagem, classificação e preparo dos lotes recicláveis.', nivelPermissao: 'OPERACIONAL' },
+      { idCargo: 3, nomeCargo: 'Coordenador Operacional', valorSalario: 3600.00, descricao: 'Coordena ordens de serviço, atendimento PF/PJ, equipe e vendas.', nivelPermissao: 'SUPERIOR' }
     ],
     Funcionario: [
-      { idFuncionario: 1, nomeCompleto: 'Raniel Honorato da Silva', cpf: '11122233344', matricula: 'REC-001', email: 'raniel@reciclagreste.com.br', Usuario_idUsuario: 1, Cargo_idCargo: 3 },
-      { idFuncionario: 2, nomeCompleto: 'Vinicius da Silva Tavares', cpf: '22233344455', matricula: 'REC-002', email: 'vinicius@reciclagreste.com.br', Usuario_idUsuario: 2, Cargo_idCargo: 2 },
-      { idFuncionario: 3, nomeCompleto: 'Carlos Eduardo Bezerra', cpf: '33344455566', matricula: 'REC-003', email: 'carlos@reciclagreste.com.br', Usuario_idUsuario: 3, Cargo_idCargo: 1 }
+      { idFuncionario: 1, nomeCompleto: 'Raniel Honorato da Silva', cpf: '11122233344', matricula: 'REC-001', email: 'raniel@reciclagreste.com.br', nivelPermissao: 'HERDAR_CARGO', Usuario_idUsuario: 1, Cargo_idCargo: 3 },
+      { idFuncionario: 2, nomeCompleto: 'Vinicius da Silva Tavares', cpf: '22233344455', matricula: 'REC-002', email: 'vinicius@reciclagreste.com.br', nivelPermissao: 'HERDAR_CARGO', Usuario_idUsuario: 2, Cargo_idCargo: 2 },
+      { idFuncionario: 3, nomeCompleto: 'Carlos Eduardo Bezerra', cpf: '33344455566', matricula: 'REC-003', email: 'carlos@reciclagreste.com.br', nivelPermissao: 'HERDAR_CARGO', Usuario_idUsuario: 3, Cargo_idCargo: 1 }
     ],
     tb_pessoa_fisica: [
       { id: 1, nome: 'Maria Aparecida Ferreira', data_nascimento: '1986-04-12', email: 'maria.ferreira@email.com', cpf: '44455566677', Usuario_idUsuario: 4 },
@@ -100,12 +101,100 @@ let currentRoute = 'dashboard';
 let subTab = { people: 'PF', staff: 'FUNCIONARIOS', dbTable: 'Usuario' };
 let filters = { peopleSearch: '', staffSearch: '', materialSearch: '', materialStatus: 'TODOS', osSearch: '', osType: 'TODOS', osStatus: 'TODOS' };
 
+function migrateDB(data) {
+  // Garante compatibilidade com bancos já salvos no localStorage antes das permissões
+  (data.Cargo || []).forEach(c => {
+    if (!c.nivelPermissao) {
+      const n = (c.nomeCargo || '').toLowerCase();
+      c.nivelPermissao = (n.includes('coordenador') || n.includes('supervisor') || n.includes('gerente') || n.includes('admin')) ? 'SUPERIOR' : 'OPERACIONAL';
+    }
+  });
+  (data.Funcionario || []).forEach(f => {
+    if (!f.nivelPermissao) f.nivelPermissao = 'HERDAR_CARGO';
+  });
+  return data;
+}
+
 function loadDB() {
-  try { const raw = localStorage.getItem(STORAGE_KEY); if (raw) return JSON.parse(raw); } catch (e) {}
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) return migrateDB(JSON.parse(raw));
+  } catch (e) {}
   return getSeedData();
 }
 function saveDB() {
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(db)); } catch (e) {}
+}
+
+// ============================================================================
+// CONTROLE DE PERMISSÕES (CARGOS SUPERIORES VS OPERACIONAIS)
+// ============================================================================
+const PERMISSION_META = {
+  SUPERIOR: {
+    label: 'Cargo Superior (Acesso Total)',
+    short: 'Superior • Total',
+    desc: 'Pode ver, criar, editar e apagar todos os cadastros e ordens de serviço.',
+    color: '#15803d'
+  },
+  OPERACIONAL: {
+    label: 'Operacional (Confirmações e Horários)',
+    short: 'Operacional',
+    desc: 'Pode visualizar dados, confirmar coleta feita, confirmar triagem completa e definir horários de início e fim.',
+    color: '#0d9488'
+  }
+};
+
+function getCargoPermission(cargo) {
+  return cargo && cargo.nivelPermissao === 'SUPERIOR' ? 'SUPERIOR' : 'OPERACIONAL';
+}
+
+function getFuncionarioEffectivePermission(func) {
+  if (!func) return 'OPERACIONAL';
+  if (func.nivelPermissao === 'SUPERIOR' || func.nivelPermissao === 'OPERACIONAL') {
+    return func.nivelPermissao;
+  }
+  const cargo = db.Cargo.find(c => c.idCargo === func.Cargo_idCargo);
+  return getCargoPermission(cargo);
+}
+
+function getCurrentPermission() {
+  if (!currentUser) return 'OPERACIONAL';
+  if (currentUser.idFuncionario) {
+    const f = db.Funcionario.find(x => x.idFuncionario === currentUser.idFuncionario);
+    if (f) return getFuncionarioEffectivePermission(f);
+  }
+  return currentUser.fallbackPermission || 'OPERACIONAL';
+}
+
+function isSuperior() {
+  return getCurrentPermission() === 'SUPERIOR';
+}
+
+function requireSuperior(acao = 'esta ação') {
+  if (isSuperior()) return true;
+  showToast(`Permissão restrita: apenas Cargos Superiores (Coordenadores/Supervisores) podem ${acao}.`, 'warning');
+  return false;
+}
+
+function renderPermissionBanner() {
+  if (isSuperior()) return '';
+  return `
+    <div class="tip-bar fade-in" style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+      <span>
+        <strong>Modo Operacional ativo:</strong> você pode <strong>visualizar</strong> todas as telas, <strong>confirmar coleta feita</strong> (Serviços/OS), <strong>confirmar triagem completa</strong> (Materiais) e <strong>definir horários de início e fim</strong> (Horários/Ponto). Criar, editar cadastros e apagar são exclusivos de <strong>Cargos Superiores</strong>.
+      </span>
+      <button class="btn btn-sm" onclick="openSwitchProfileModal()">Trocar para Cargo Superior</button>
+    </div>
+  `;
+}
+
+function updateUserBadgeUI() {
+  if (!currentUser) return;
+  const f = currentUser.idFuncionario ? db.Funcionario.find(x => x.idFuncionario === currentUser.idFuncionario) : null;
+  const perm = getCurrentPermission();
+  const cargoName = f ? getCargoName(f.Cargo_idCargo) : currentUser.role;
+  document.getElementById('user-badge-name').textContent = f ? f.nomeCompleto : currentUser.name;
+  document.getElementById('user-badge-role').textContent = `${cargoName} • ${perm === 'SUPERIOR' ? 'Acesso Total' : 'Operacional'}`;
 }
 
 // ============================================================================
@@ -123,24 +212,24 @@ const TUTORIAL_PHASES = {
       },
       {
         route: 'staff', sub: 'CARGOS',
-        title: 'Primeiro passo dos cadastros: Cargos (RF07)',
-        desc: 'Todo funcionário precisa estar vinculado a um Cargo (com salário base e atribuições). Teste cadastrar um cargo ou avance.',
+        title: 'Primeiro passo dos cadastros: Cargos e Permissões (RF07)',
+        desc: 'Defina os Cargos, salários e o Nível de Permissão (Cargo Superior com acesso total ou Operacional para confirmações e horários).',
         actionLabel: '+ Novo Cargo',
-        action: () => openCargoModal()
+        action: () => isSuperior() ? openCargoModal() : nextTutorialStep()
       },
       {
         route: 'staff', sub: 'FUNCIONARIOS',
         title: 'Segundo passo: Funcionários (RF11–RF22)',
-        desc: 'Cadastre funcionários com cargo, matrícula, endereço e telefone. Depois você pode adicionar vários contatos e registrar horários/ponto.',
+        desc: 'Cadastre funcionários com cargo, permissão, matrícula, endereço e telefone. Também é possível gerenciar múltiplos contatos e horários de início/fim.',
         actionLabel: '+ Novo Funcionário',
-        action: () => openFuncionarioModal()
+        action: () => isSuperior() ? openFuncionarioModal() : nextTutorialStep()
       },
       {
         route: 'people', sub: 'PF',
         title: 'Terceiro passo: Clientes (PF/PJ) e Terceiros',
-        desc: 'Cadastre Clientes PF, Empresas PJ (aptas a alugar caçambas) ou Terceiros/Coletores. Ao salvar ou concluir esta etapa, ofereceremos o Tutorial 2!',
+        desc: 'Cadastre Clientes PF, Empresas PJ (aptas a alugar caçambas) ou Terceiros/Coletores. Ao concluir esta etapa, ofereceremos o Tutorial 2!',
         actionLabel: '+ Novo Cliente / Terceiro',
-        action: () => openPersonModal('PF')
+        action: () => isSuperior() ? openPersonModal('PF') : finishTutorialPhase(1)
       }
     ]
   },
@@ -149,16 +238,16 @@ const TUTORIAL_PHASES = {
       {
         route: 'materials',
         title: 'Utilização 1: Ciclo de Materiais Recicláveis (RF31–RF34)',
-        desc: 'Registre lotes de recicláveis e evolua as 4 etapas do diagrama (Bruto Recebido → Triado → Tratado → Vendido) com um clique.',
+        desc: 'Registre lotes de recicláveis e confirme a triagem completa e o tratamento (Bruto Recebido → Triado → Tratado → Vendido) com um clique.',
         actionLabel: '+ Registrar Material',
-        action: () => openMaterialModal()
+        action: () => isSuperior() ? openMaterialModal() : nextTutorialStep()
       },
       {
         route: 'orders',
-        title: 'Utilização 2: Ordens de Serviço (RF35–RF39)',
-        desc: 'Abra Coletas (PF/PJ), Locação de Caçamba (exclusiva para PJ), Recebimento de Terceiro e Venda de Material — e conclua com pesagem real.',
+        title: 'Utilização 2: Ordens de Serviço e Rota GPS (RF35–RF39)',
+        desc: 'Abra Coletas (PF/PJ), Locação de Caçamba (exclusiva PJ), Recebimento de Terceiro e Venda. Motoristas podem abrir a Rota GPS (Google Maps/Waze) e confirmar coleta feita!',
         actionLabel: '+ Abrir Nova OS',
-        action: () => openOSModal()
+        action: () => isSuperior() ? openOSModal() : nextTutorialStep()
       },
       {
         route: 'database',
@@ -242,8 +331,8 @@ function promptPhase2Tutorial() {
     <div style="background:var(--surface-alt); border:1px solid var(--border); border-radius:12px; padding:14px; font-size:13px;">
       <strong>No Tutorial 2 (3 passos rápidos) você aprenderá:</strong>
       <ul style="margin:8px 0 0; padding-left:18px; color:var(--ink-muted);">
-        <li>Registrar e evoluir o status de <strong>Materiais Recicláveis</strong></li>
-        <li>Abrir <strong>Ordens de Serviço</strong> (Coleta, Caçamba PJ, Terceiros e Venda)</li>
+        <li>Registrar e confirmar a triagem de <strong>Materiais Recicláveis</strong></li>
+        <li>Abrir <strong>Ordens de Serviço</strong> e usar a <strong>Rota GPS</strong></li>
         <li>Fazer consultas rápidas e explorar as <strong>12 tabelas SQL</strong></li>
       </ul>
     </div>
@@ -259,14 +348,14 @@ function openTutorialPicker() {
       <div style="padding:14px; border:1px solid var(--border); border-radius:12px; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
         <div>
           <strong>Fase 1: Primeiros Passos (Cadastros)</strong>
-          <div class="text-muted" style="font-size:12px;">Cargos, Funcionários, Clientes PF/PJ e Terceiros.</div>
+          <div class="text-muted" style="font-size:12px;">Cargos, Permissões, Funcionários, Clientes PF/PJ e Terceiros.</div>
         </div>
         <button class="btn btn-primary btn-sm" onclick="startTutorial(1)">Iniciar Fase 1</button>
       </div>
       <div style="padding:14px; border:1px solid var(--border); border-radius:12px; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
         <div>
           <strong>Fase 2: Possíveis Utilizações (Serviços e SQL)</strong>
-          <div class="text-muted" style="font-size:12px;">Materiais, Ordens de Serviço, Consultas e 12 Tabelas.</div>
+          <div class="text-muted" style="font-size:12px;">Materiais, Ordens de Serviço, Rota GPS, Consultas e 12 Tabelas.</div>
         </div>
         <button class="btn btn-sm" onclick="startTutorial(2)">Iniciar Fase 2</button>
       </div>
@@ -278,22 +367,22 @@ function openTutorialPicker() {
 // HELPERS E CONSTANTES
 // ============================================================================
 const MATERIAL_STATUS = {
-  BRUTO_RECEBIDO: { label: 'Bruto Recebido', next: 'TRIADO', color: '#b45309' },
-  TRIADO: { label: 'Triado', next: 'TRATADO', color: '#1d4ed8' },
-  TRATADO: { label: 'Tratado', next: 'VENDIDO', color: '#176b43' },
-  VENDIDO: { label: 'Vendido', next: null, color: '#15803d' }
+  BRUTO_RECEBIDO: { label: 'Bruto Recebido', next: 'TRIADO', actionLabel: 'Confirmar Triagem Completa → Triado', color: '#c97a10' },
+  TRIADO: { label: 'Triado', next: 'TRATADO', actionLabel: 'Confirmar Tratamento → Tratado', color: '#0d9488' },
+  TRATADO: { label: 'Tratado', next: 'VENDIDO', actionLabel: 'Marcar como Vendido', color: '#1b7a4a' },
+  VENDIDO: { label: 'Vendido', next: null, actionLabel: null, color: '#15803d' }
 };
 const OS_TYPES = {
-  COLETA_CLIENTE: { label: 'Coleta de Cliente', short: 'Coleta' },
-  LOCACAO_CACAMBA: { label: 'Locação de Caçamba', short: 'Caçamba PJ' },
-  RECEBIMENTO_TERCEIRO: { label: 'Recebimento de Terceiro', short: 'Terceiro' },
-  VENDA_MATERIAL: { label: 'Venda de Material', short: 'Venda' }
+  COLETA_CLIENTE: { label: 'Coleta de Cliente', short: 'Coleta', confirmBtn: 'Confirmar Coleta Feita' },
+  LOCACAO_CACAMBA: { label: 'Locação de Caçamba', short: 'Caçamba PJ', confirmBtn: 'Confirmar Caçamba Concluída' },
+  RECEBIMENTO_TERCEIRO: { label: 'Recebimento de Terceiro', short: 'Terceiro', confirmBtn: 'Confirmar Recebimento' },
+  VENDA_MATERIAL: { label: 'Venda de Material', short: 'Venda', confirmBtn: 'Confirmar Venda' }
 };
 const OS_STATUS = {
-  ABERTA: { label: 'Aberta', color: '#b45309' },
-  EM_ANDAMENTO: { label: 'Em Andamento', color: '#1d4ed8' },
+  ABERTA: { label: 'Aberta', color: '#c97a10' },
+  EM_ANDAMENTO: { label: 'Em Andamento', color: '#0d9488' },
   CONCLUIDA: { label: 'Concluída', color: '#15803d' },
-  CANCELADA: { label: 'Cancelada', color: '#b91c1c' }
+  CANCELADA: { label: 'Cancelada', color: '#c2413b' }
 };
 
 function esc(s) { return s == null ? '' : String(s).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m])); }
@@ -329,12 +418,12 @@ function getMaterialsByOS(id_os) {
 }
 
 function showToast(msg, type = 'success') {
-  const colors = { success: '#15803d', error: '#b91c1c', info: '#1d4ed8', warning: '#b45309' };
+  const colors = { success: '#15803d', error: '#c2413b', info: '#0d9488', warning: '#c97a10' };
   const el = document.createElement('div');
   el.className = 'toast fade-in';
-  el.innerHTML = `<span class="badge-dot" style="background:${colors[type] || '#176b43'}"></span><span>${esc(msg)}</span>`;
+  el.innerHTML = `<span class="badge-dot" style="background:${colors[type] || '#1b7a4a'}"></span><span>${esc(msg)}</span>`;
   document.getElementById('toast-container').appendChild(el);
-  setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity 0.25s'; setTimeout(() => el.remove(), 260); }, 3500);
+  setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity 0.25s'; setTimeout(() => el.remove(), 260); }, 3600);
 }
 function openModal(title, sub, html) {
   document.getElementById('modal-title').textContent = title;
@@ -357,26 +446,79 @@ function confirmAction(title, msg, label, fn) {
 }
 
 // ============================================================================
-// LOGIN E NAVEGAÇÃO
+// LOGIN (RF06) E TROCA RÁPIDA DE PERFIL PARA TESTAR PERMISSÕES
 // ============================================================================
 document.getElementById('login-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const u = document.getElementById('login-user').value.trim().toLowerCase();
   const p = document.getElementById('login-pass').value.trim();
   const err = document.getElementById('login-error');
-  if ((u === 'admin' || u === 'operador') && p === '1234') { err.classList.add('hidden'); completeLogin(u); }
-  else { err.textContent = 'Credenciais inválidas. Utilize admin / 1234 ou operador / 1234.'; err.classList.remove('hidden'); }
+  if ((u === 'admin' || u === 'operador' || u === 'carlos' || u === 'carlos.coleta') && p === '1234') {
+    err.classList.add('hidden');
+    completeLogin(u);
+  } else {
+    err.textContent = 'Credenciais inválidas. Use admin, operador ou carlos com a senha 1234.';
+    err.classList.remove('hidden');
+  }
 });
 function quickLogin(u) { document.getElementById('login-user').value = u; document.getElementById('login-pass').value = '1234'; completeLogin(u); }
+
 function completeLogin(u) {
-  currentUser = u === 'admin' ? { name: 'Raniel Honorato', role: 'Administrador' } : { name: 'Vinicius Tavares', role: 'Operador' };
+  const loginMap = { admin: 1, operador: 2, carlos: 3, 'carlos.coleta': 3 };
+  const fid = loginMap[u] || 1;
+  const f = db.Funcionario.find(x => x.idFuncionario === fid) || db.Funcionario[0];
+  currentUser = {
+    idFuncionario: f ? f.idFuncionario : null,
+    name: f ? f.nomeCompleto : (u === 'admin' ? 'Raniel Honorato' : 'Operador'),
+    role: f ? getCargoName(f.Cargo_idCargo) : (u === 'admin' ? 'Coordenador Operacional' : 'Operador'),
+    fallbackPermission: u === 'admin' ? 'SUPERIOR' : 'OPERACIONAL'
+  };
   document.getElementById('login-screen').classList.add('hidden');
   document.getElementById('app-shell').classList.remove('hidden');
-  document.getElementById('user-badge-name').textContent = currentUser.name;
-  document.getElementById('user-badge-role').textContent = currentUser.role;
+  updateUserBadgeUI();
   renderNav(); navigate('dashboard');
   if (!tutState.phase1Done && !tutState.dismissed) startTutorial(1);
 }
+
+function switchActiveFuncionario(idFunc) {
+  const f = db.Funcionario.find(x => x.idFuncionario === idFunc);
+  if (!f) return;
+  currentUser = {
+    idFuncionario: f.idFuncionario,
+    name: f.nomeCompleto,
+    role: getCargoName(f.Cargo_idCargo),
+    fallbackPermission: getFuncionarioEffectivePermission(f)
+  };
+  updateUserBadgeUI();
+  closeModal();
+  renderCurrentPage();
+  const perm = getCurrentPermission();
+  showToast(`Perfil ativo: ${f.nomeCompleto} (${PERMISSION_META[perm].short})`, 'info');
+}
+
+function openSwitchProfileModal() {
+  openModal(
+    'Trocar Perfil de Acesso (Testar Permissões)',
+    'Selecione qualquer funcionário cadastrado para testar as permissões definidas no Cargo ou no Funcionário.',
+    `
+    <div style="display:flex; flex-direction:column; gap:10px;">
+      ${db.Funcionario.map(f => {
+        const perm = getFuncionarioEffectivePermission(f);
+        const active = currentUser && currentUser.idFuncionario === f.idFuncionario;
+        return `
+          <button onclick="switchActiveFuncionario(${f.idFuncionario})" class="btn" style="justify-content:space-between; width:100%; border-radius:14px; padding:12px 14px; text-align:left; ${active ? 'border-color:var(--primary); background:var(--primary-soft);' : ''}">
+            <div>
+              <div class="fw-bold">${esc(f.nomeCompleto)} ${active ? '(Ativo)' : ''}</div>
+              <div class="text-muted" style="font-size:11.5px; font-weight:500;">${esc(getCargoName(f.Cargo_idCargo))} • Matrícula ${esc(f.matricula)}</div>
+            </div>
+            ${badge(PERMISSION_META[perm].short, PERMISSION_META[perm].color)}
+          </button>`;
+      }).join('')}
+    </div>
+    `
+  );
+}
+
 function logout() {
   currentUser = null;
   document.getElementById('app-shell').classList.add('hidden');
@@ -386,9 +528,9 @@ function logout() {
 const NAV_ITEMS = [
   { id: 'dashboard', label: 'Início (Dashboard)', desc: 'Resumo e atalhos rápidos' },
   { id: 'people', label: 'Clientes & Terceiros', desc: 'PF, PJ e Coletores' },
-  { id: 'staff', label: 'Funcionários & Cargos', desc: 'Equipe, contatos e ponto' },
+  { id: 'staff', label: 'Funcionários & Cargos', desc: 'Equipe, permissões e ponto' },
   { id: 'materials', label: 'Materiais Recicláveis', desc: 'Estoque, pesagem e triagem' },
-  { id: 'orders', label: 'Serviços (OS)', desc: 'Coleta, caçamba PJ, terceiro e venda' },
+  { id: 'orders', label: 'Serviços (OS)', desc: 'Coleta, caçamba PJ, rota GPS' },
   { id: 'database', label: 'Banco de Dados (SQL)', desc: '12 tabelas do diagrama .mwb' }
 ];
 
@@ -415,6 +557,7 @@ function navigate(route, closeMob = true) {
   renderNav(); renderCurrentPage();
 }
 function renderCurrentPage() {
+  updateUserBadgeUI();
   const el = document.getElementById('page-content');
   if (currentRoute === 'dashboard') el.innerHTML = renderDashboard();
   else if (currentRoute === 'people') el.innerHTML = renderPeoplePage();
@@ -433,9 +576,9 @@ function handleGlobalSearch(q) {
   if (term.length < 2) { box.classList.add('hidden'); return; }
   const dig = onlyDigits(term) || '___';
   const hits = [];
-  db.tb_pessoa_fisica.forEach(p => { if (p.nome.toLowerCase().includes(term) || p.cpf.includes(dig)) hits.push({ tag: 'PF/Terc', title: p.nome, sub: fmtCPF(p.cpf), fn: `openPersonDetail(${p.Usuario_idUsuario})` }); });
-  db.tb_pessoa_juridica.forEach(p => { if (p.nome.toLowerCase().includes(term) || p.cnpj.includes(dig)) hits.push({ tag: 'PJ', title: p.nome, sub: fmtCNPJ(p.cnpj), fn: `openPersonDetail(${p.Usuario_idUsuario})` }); });
-  db.Funcionario.forEach(f => { if (f.nomeCompleto.toLowerCase().includes(term) || f.cpf.includes(dig)) hits.push({ tag: 'Func.', title: f.nomeCompleto, sub: getCargoName(f.Cargo_idCargo), fn: `openFuncionarioDetail(${f.idFuncionario})` }); });
+  db.tb_pessoa_fisica.forEach(p => { if (p.nome.toLowerCase().includes(term) || p.cpf.includes(dig) || String(p.id) === term) hits.push({ tag: 'PF/Terc', title: p.nome, sub: fmtCPF(p.cpf), fn: `openPersonDetail(${p.Usuario_idUsuario})` }); });
+  db.tb_pessoa_juridica.forEach(p => { if (p.nome.toLowerCase().includes(term) || p.cnpj.includes(dig) || String(p.id) === term) hits.push({ tag: 'PJ', title: p.nome, sub: fmtCNPJ(p.cnpj), fn: `openPersonDetail(${p.Usuario_idUsuario})` }); });
+  db.Funcionario.forEach(f => { if (f.nomeCompleto.toLowerCase().includes(term) || f.cpf.includes(dig) || String(f.idFuncionario) === term) hits.push({ tag: 'Func.', title: f.nomeCompleto, sub: getCargoName(f.Cargo_idCargo), fn: `openFuncionarioDetail(${f.idFuncionario})` }); });
   db.material.forEach(m => { if (m.tipo.toLowerCase().includes(term) || String(m.id_material) === term) hits.push({ tag: 'Material', title: `#${m.id_material} ${m.tipo}`, sub: fmtKg(m.peso_kg), fn: `navigate('materials')` }); });
   db.ordem_servico.forEach(o => { if (String(o.id_os) === term || OS_TYPES[o.tipo].label.toLowerCase().includes(term)) hits.push({ tag: `OS #${o.id_os}`, title: OS_TYPES[o.tipo].label, sub: getUserDisplayName(o.Usuario_idUsuario), fn: `openOSDetail(${o.id_os})` }); });
 
@@ -454,6 +597,7 @@ document.addEventListener('click', (e) => {
 // PÁGINA: DASHBOARD
 // ============================================================================
 function renderDashboard() {
+  const sup = isSuperior();
   const totalKg = db.material.reduce((s, m) => s + Number(m.peso_kg || 0), 0);
   const osAtivas = db.ordem_servico.filter(o => o.status === 'ABERTA' || o.status === 'EM_ANDAMENTO').length;
   const osConc = db.ordem_servico.filter(o => o.status === 'CONCLUIDA').length;
@@ -470,15 +614,24 @@ function renderDashboard() {
   const recentOS = [...db.ordem_servico].sort((a, b) => b.id_os - a.id_os).slice(0, 5);
 
   return `
+    ${renderPermissionBanner()}
     <div class="card card-pad fade-in" style="display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap;">
       <div>
-        <h3 style="margin:0; font-size:18px; font-weight:800;">Olá, ${esc(currentUser.name.split(' ')[0])}! O que vamos fazer hoje?</h3>
-        <p class="text-muted" style="margin:4px 0 0; font-size:13px;">Use os atalhos ao lado para iniciar rapidamente ou clique em <strong>? Ajuda</strong> a qualquer momento.</p>
+        <h3 style="margin:0; font-size:20px; font-weight:800; letter-spacing:-0.025em;">Olá, ${esc(currentUser.name.split(' ')[0])}! O que vamos fazer hoje?</h3>
+        <p class="text-muted" style="margin:4px 0 0; font-size:13px;">
+          ${sup ? 'Você está com acesso total (Cargo Superior). Use os atalhos ao lado ou clique em ? Ajuda.' : 'Modo Operacional: confirme coletas, triagens e defina seus horários de início e fim.'}
+        </p>
       </div>
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
-        <button class="btn btn-primary" onclick="openOSModal('COLETA_CLIENTE')">+ Nova Coleta / OS</button>
-        <button class="btn" onclick="openPersonModal('PF')">+ Cliente / Terceiro</button>
-        <button class="btn" onclick="openMaterialModal()">+ Registrar Material</button>
+        ${sup ? `
+          <button class="btn btn-primary" onclick="openOSModal('COLETA_CLIENTE')">+ Nova Coleta / OS</button>
+          <button class="btn" onclick="openPersonModal('PF')">+ Cliente / Terceiro</button>
+          <button class="btn" onclick="openMaterialModal()">+ Registrar Material</button>
+        ` : `
+          <button class="btn btn-primary" onclick="navigate('orders')">Ver Coletas & Rota GPS</button>
+          <button class="btn" onclick="navigate('materials')">Confirmar Triagem</button>
+          <button class="btn" onclick="subTab.staff='HORARIOS'; navigate('staff');">Definir Horários (Início/Fim)</button>
+        `}
         <button class="btn btn-soft" onclick="openTutorialPicker()">Tutorial Guiado</button>
       </div>
     </div>
@@ -534,7 +687,7 @@ function renderDashboard() {
         <div class="toolbar">
           <div>
             <div class="fw-bold">Ordens de Serviço Recentes</div>
-            <div class="text-muted" style="font-size:12px;">Clique em Abrir para ver detalhes, registrar peso ou concluir</div>
+            <div class="text-muted" style="font-size:12px;">Clique em Abrir para ver detalhes, rota GPS ou confirmar conclusão</div>
           </div>
           <button class="btn btn-sm" onclick="navigate('orders')">Ver todas →</button>
         </div>
@@ -560,11 +713,12 @@ function renderDashboard() {
 }
 
 // ============================================================================
-// PÁGINA: CLIENTES PF, PJ E TERCEIROS
+// PÁGINA: CLIENTES PF, PJ E TERCEIROS (RF23-RF30 + .MWB)
 // ============================================================================
 function renderPeoplePage() {
+  const sup = isSuperior();
   const tab = subTab.people || 'PF';
-  const q = (filters.peopleSearch || '').toLowerCase();
+  const q = (filters.peopleSearch || '').toLowerCase().trim();
   const qDig = onlyDigits(q);
 
   const pfs = db.tb_pessoa_fisica.filter(p => db.Usuario.find(u => u.idUsuario === p.Usuario_idUsuario)?.tipoUsuario === 'CLIENTE_PF');
@@ -572,12 +726,12 @@ function renderPeoplePage() {
   const terceiros = db.Usuario.filter(u => u.tipoUsuario === 'TERCEIRO').map(u => {
     const pf = db.tb_pessoa_fisica.find(p => p.Usuario_idUsuario === u.idUsuario);
     const pj = db.tb_pessoa_juridica.find(p => p.Usuario_idUsuario === u.idUsuario);
-    return { Usuario_idUsuario: u.idUsuario, nome: (pf || pj)?.nome || `Terceiro #${u.idUsuario}`, doc: pf ? fmtCPF(pf.cpf) : (pj ? fmtCNPJ(pj.cnpj) : '—'), email: (pf || pj)?.email || '', subtipo: pf ? 'PF' : 'PJ' };
+    return { id: u.idUsuario, Usuario_idUsuario: u.idUsuario, nome: (pf || pj)?.nome || `Terceiro #${u.idUsuario}`, doc: pf ? fmtCPF(pf.cpf) : (pj ? fmtCNPJ(pj.cnpj) : '—'), email: (pf || pj)?.email || '', subtipo: pf ? 'PF' : 'PJ' };
   });
 
   let rows = '';
   if (tab === 'PF') {
-    const list = pfs.filter(p => !q || p.nome.toLowerCase().includes(q) || p.email.toLowerCase().includes(q) || (qDig && p.cpf.includes(qDig)));
+    const list = pfs.filter(p => !q || String(p.id) === q || p.nome.toLowerCase().includes(q) || p.email.toLowerCase().includes(q) || (qDig && p.cpf.includes(qDig)));
     rows = list.length ? list.map(p => `
       <tr>
         <td class="fw-bold tabular">#${p.id}</td>
@@ -587,12 +741,11 @@ function renderPeoplePage() {
         <td class="text-muted">${getAddressesByUser(p.Usuario_idUsuario)[0] ? esc(getAddressesByUser(p.Usuario_idUsuario)[0].bairro + ', ' + getAddressesByUser(p.Usuario_idUsuario)[0].cidade) : '—'}</td>
         <td style="text-align:right; white-space:nowrap;">
           <button class="btn btn-sm" onclick="openPersonDetail(${p.Usuario_idUsuario})">Detalhes</button>
-          <button class="btn btn-sm" onclick="openPersonModal('PF', ${p.Usuario_idUsuario})">Editar</button>
-          <button class="btn btn-sm text-danger" onclick="deletePerson(${p.Usuario_idUsuario}, '${esc(p.nome)}')">Excluir</button>
+          ${sup ? `<button class="btn btn-sm" onclick="openPersonModal('PF', ${p.Usuario_idUsuario})">Editar</button> <button class="btn btn-sm text-danger" onclick="deletePerson(${p.Usuario_idUsuario}, '${esc(p.nome)}')">Excluir</button>` : ''}
         </td>
       </tr>`).join('') : '<tr><td colspan="6" style="text-align:center;" class="text-muted">Nenhum cliente PF encontrado.</td></tr>';
   } else if (tab === 'PJ') {
-    const list = pjs.filter(p => !q || p.nome.toLowerCase().includes(q) || p.email.toLowerCase().includes(q) || (qDig && p.cnpj.includes(qDig)));
+    const list = pjs.filter(p => !q || String(p.id) === q || p.nome.toLowerCase().includes(q) || p.email.toLowerCase().includes(q) || (qDig && p.cnpj.includes(qDig)));
     rows = list.length ? list.map(p => `
       <tr>
         <td class="fw-bold tabular">#${p.id}</td>
@@ -602,12 +755,11 @@ function renderPeoplePage() {
         <td class="text-muted">${getAddressesByUser(p.Usuario_idUsuario)[0] ? esc(getAddressesByUser(p.Usuario_idUsuario)[0].bairro + ', ' + getAddressesByUser(p.Usuario_idUsuario)[0].cidade) : '—'}</td>
         <td style="text-align:right; white-space:nowrap;">
           <button class="btn btn-sm" onclick="openPersonDetail(${p.Usuario_idUsuario})">Detalhes</button>
-          <button class="btn btn-sm" onclick="openPersonModal('PJ', ${p.Usuario_idUsuario})">Editar</button>
-          <button class="btn btn-sm text-danger" onclick="deletePerson(${p.Usuario_idUsuario}, '${esc(p.nome)}')">Excluir</button>
+          ${sup ? `<button class="btn btn-sm" onclick="openPersonModal('PJ', ${p.Usuario_idUsuario})">Editar</button> <button class="btn btn-sm text-danger" onclick="deletePerson(${p.Usuario_idUsuario}, '${esc(p.nome)}')">Excluir</button>` : ''}
         </td>
       </tr>`).join('') : '<tr><td colspan="6" style="text-align:center;" class="text-muted">Nenhum cliente PJ encontrado.</td></tr>';
   } else {
-    const list = terceiros.filter(t => !q || t.nome.toLowerCase().includes(q) || t.doc.includes(q));
+    const list = terceiros.filter(t => !q || String(t.id) === q || t.nome.toLowerCase().includes(q) || t.doc.includes(q));
     rows = list.length ? list.map(t => `
       <tr>
         <td class="fw-bold tabular">U#${t.Usuario_idUsuario}</td>
@@ -617,16 +769,16 @@ function renderPeoplePage() {
         <td class="text-muted">${getAddressesByUser(t.Usuario_idUsuario)[0] ? esc(getAddressesByUser(t.Usuario_idUsuario)[0].bairro + ', ' + getAddressesByUser(t.Usuario_idUsuario)[0].cidade) : '—'}</td>
         <td style="text-align:right; white-space:nowrap;">
           <button class="btn btn-sm" onclick="openPersonDetail(${t.Usuario_idUsuario})">Detalhes</button>
-          <button class="btn btn-sm" onclick="openPersonModal('TERCEIRO', ${t.Usuario_idUsuario})">Editar</button>
-          <button class="btn btn-sm text-danger" onclick="deletePerson(${t.Usuario_idUsuario}, '${esc(t.nome)}')">Excluir</button>
+          ${sup ? `<button class="btn btn-sm" onclick="openPersonModal('TERCEIRO', ${t.Usuario_idUsuario})">Editar</button> <button class="btn btn-sm text-danger" onclick="deletePerson(${t.Usuario_idUsuario}, '${esc(t.nome)}')">Excluir</button>` : ''}
         </td>
       </tr>`).join('') : '<tr><td colspan="6" style="text-align:center;" class="text-muted">Nenhum terceiro encontrado.</td></tr>';
   }
 
-  const hlNew = tutState.active && tutState.phase === 1 && tutState.step === 3;
+  const hlNew = sup && tutState.active && tutState.phase === 1 && tutState.step === 3;
   return `
+    ${renderPermissionBanner()}
     <div class="tip-bar fade-in">
-      <strong>Dica:</strong> Clientes <strong>PF</strong> solicitam Coletas; Empresas <strong>PJ</strong> solicitam Coletas e <strong>Locação de Caçambas (RF36)</strong>; <strong>Terceiros</strong> entregam lotes recicláveis em OS de Recebimento de Terceiro.
+      <strong>Dica:</strong> Clientes <strong>PF</strong> solicitam Coletas (RF23–RF26); Empresas <strong>PJ</strong> solicitam Coletas e <strong>Locação de Caçambas (RF27–RF30, RF36)</strong>; <strong>Terceiros</strong> entregam lotes em OS de Recebimento de Terceiro.
     </div>
     <div class="toolbar fade-in">
       <div class="tabs">
@@ -634,14 +786,12 @@ function renderPeoplePage() {
         <button class="tab-btn ${tab === 'PJ' ? 'active' : ''}" onclick="subTab.people='PJ'; renderCurrentPage();">Clientes PJ (${pjs.length})</button>
         <button class="tab-btn ${tab === 'TERCEIRO' ? 'active' : ''}" onclick="subTab.people='TERCEIRO'; renderCurrentPage();">Terceiros / Coletores (${terceiros.length})</button>
       </div>
-      <button class="btn btn-primary ${hlNew ? 'tutorial-pulse' : ''}" onclick="openPersonModal('${tab}')">
-        + Novo ${tab === 'PF' ? 'Cliente PF' : tab === 'PJ' ? 'Cliente PJ' : 'Terceiro Parceiro'}
-      </button>
+      ${sup ? `<button class="btn btn-primary ${hlNew ? 'tutorial-pulse' : ''}" onclick="openPersonModal('${tab}')">+ Novo ${tab === 'PF' ? 'Cliente PF' : tab === 'PJ' ? 'Cliente PJ' : 'Terceiro Parceiro'}</button>` : '<span class="badge">Somente visualização</span>'}
     </div>
     <div class="card fade-in" style="overflow:hidden;">
       <div class="toolbar" style="padding:14px 16px; border-bottom:1px solid var(--border);">
-        <input class="input" style="max-width:340px;" type="search" value="${esc(filters.peopleSearch)}" oninput="filters.peopleSearch=this.value; renderCurrentPage();" placeholder="Pesquisar por nome, CPF/CNPJ ou e-mail..." />
-        <span class="text-muted" style="font-size:12px;">Clique em <strong>Detalhes</strong> para gerenciar múltiplos endereços e telefones</span>
+        <input class="input" style="max-width:340px;" type="search" value="${esc(filters.peopleSearch)}" oninput="filters.peopleSearch=this.value; renderCurrentPage();" placeholder="Pesquisar por ID, nome, CPF/CNPJ ou e-mail..." />
+        <span class="text-muted" style="font-size:12px;">Clique em <strong>Detalhes</strong> para visualizar ${sup ? 'ou gerenciar ' : ''}endereços e telefones</span>
       </div>
       <div class="table-wrap">
         <table>
@@ -654,6 +804,7 @@ function renderPeoplePage() {
 }
 
 function openPersonModal(kind, editUserId = null) {
+  if (!requireSuperior(editUserId ? 'editar cadastros de clientes/terceiros' : 'cadastrar clientes/terceiros')) return;
   const isEdit = !!editUserId;
   let existing = { nome: '', email: '', doc: '', data_nascimento: '1990-01-01', subtipo: kind === 'PJ' ? 'PJ' : 'PF' };
   let addr = { logradouro: '', numero: '', complemento: '', bairro: '', cidade: 'Garanhuns', estado: 'PE', cep: '' };
@@ -668,7 +819,7 @@ function openPersonModal(kind, editUserId = null) {
   }
   const isPJ = kind === 'PJ' || (kind === 'TERCEIRO' && existing.subtipo === 'PJ');
 
-  openModal(isEdit ? 'Editar Cadastro' : `Cadastrar ${kind === 'PF' ? 'Cliente PF (RF23)' : kind === 'PJ' ? 'Cliente PJ (RF27)' : 'Terceiro Parceiro'}`, 'Campos com * são obrigatórios.', `
+  openModal(isEdit ? 'Editar Cadastro (RF25/RF29)' : `Cadastrar ${kind === 'PF' ? 'Cliente PF (RF23)' : kind === 'PJ' ? 'Cliente PJ (RF27)' : 'Terceiro Parceiro'}`, 'Campos com * são obrigatórios.', `
     <form id="person-form" style="display:flex; flex-direction:column; gap:12px;">
       ${kind === 'TERCEIRO' && !isEdit ? `
         <div><label class="field-label">Tipo de Terceiro *</label>
@@ -749,7 +900,8 @@ function toggleTerceiroDocFields(val) {
   document.getElementById('p-nasc').required = !isPJ;
 }
 function deletePerson(uid, nome) {
-  confirmAction('Excluir Cadastro', `Remover "${nome}" e todos os endereços e telefones vinculados?`, 'Excluir', () => {
+  if (!requireSuperior('excluir clientes ou terceiros')) return;
+  confirmAction('Excluir Cadastro (RF26/RF30)', `Remover "${nome}" e todos os endereços e telefones vinculados?`, 'Excluir', () => {
     db.tb_pessoa_fisica = db.tb_pessoa_fisica.filter(x => x.Usuario_idUsuario !== uid);
     db.tb_pessoa_juridica = db.tb_pessoa_juridica.filter(x => x.Usuario_idUsuario !== uid);
     db.Endereco = db.Endereco.filter(x => x.Usuario_idUsuario !== uid);
@@ -759,6 +911,7 @@ function deletePerson(uid, nome) {
   });
 }
 function openPersonDetail(uid) {
+  const sup = isSuperior();
   const u = db.Usuario.find(x => x.idUsuario === uid);
   const pf = db.tb_pessoa_fisica.find(p => p.Usuario_idUsuario === uid);
   const pj = db.tb_pessoa_juridica.find(p => p.Usuario_idUsuario === uid);
@@ -768,9 +921,7 @@ function openPersonDetail(uid) {
       <div><span class="text-muted">E-mail:</span><br/><strong>${esc((pf || pj)?.email || '—')}</strong></div>
     </div>
     ${renderContactsSection(uid, 'person', uid)}
-    <div class="modal-foot">
-      <button class="btn btn-primary" onclick="closeModal(); openOSModal('${u?.tipoUsuario === 'TERCEIRO' ? 'RECEBIMENTO_TERCEIRO' : 'COLETA_CLIENTE'}', ${uid})">+ Abrir OS para este cadastro</button>
-    </div>
+    ${sup ? `<div class="modal-foot"><button class="btn btn-primary" onclick="closeModal(); openOSModal('${u?.tipoUsuario === 'TERCEIRO' ? 'RECEBIMENTO_TERCEIRO' : 'COLETA_CLIENTE'}', ${uid})">+ Abrir OS para este cadastro</button></div>` : ''}
   `);
 }
 
@@ -782,32 +933,30 @@ function refreshOwnerDetail(ownerType, ownerId) {
   else openPersonDetail(ownerId);
 }
 function renderContactsSection(uid, ownerType, ownerId) {
+  const sup = isSuperior();
   const addrs = getAddressesByUser(uid);
   const phones = getPhonesByUser(uid);
   return `
     <div style="display:flex; flex-direction:column; gap:10px; font-size:12.5px;">
-      <div class="toolbar"><strong>Endereços (${addrs.length})</strong><button class="btn btn-sm" onclick="openAddressModal(${uid}, null, '${ownerType}', ${ownerId})">+ Endereço</button></div>
+      <div class="toolbar"><strong>Endereços (${addrs.length})</strong>${sup ? `<button class="btn btn-sm" onclick="openAddressModal(${uid}, null, '${ownerType}', ${ownerId})">+ Endereço</button>` : ''}</div>
       ${addrs.map(a => `
         <div class="toolbar" style="padding:10px; border:1px solid var(--border); border-radius:10px; background:var(--surface-alt);">
           <div><div class="fw-semi">${esc(a.logradouro)}, ${esc(a.numero)} ${a.complemento ? '— ' + esc(a.complemento) : ''}</div><div class="text-muted">${esc(a.bairro)} • ${esc(a.cidade)}/${esc(a.estado)} • CEP ${fmtCEP(a.cep)}</div></div>
-          <div style="display:flex; gap:6px;">
-            <button class="btn btn-sm" onclick="openAddressModal(${uid}, ${a.idEndereco}, '${ownerType}', ${ownerId})">Editar</button>
-            <button class="btn btn-sm text-danger" onclick="deleteAddress(${a.idEndereco}, '${ownerType}', ${ownerId})">Excluir</button>
-          </div>
+          ${sup ? `<div style="display:flex; gap:6px;"><button class="btn btn-sm" onclick="openAddressModal(${uid}, ${a.idEndereco}, '${ownerType}', ${ownerId})">Editar</button><button class="btn btn-sm text-danger" onclick="deleteAddress(${a.idEndereco}, '${ownerType}', ${ownerId})">Excluir</button></div>` : ''}
         </div>`).join('') || '<div class="text-muted">Nenhum endereço cadastrado.</div>'}
-      <div class="toolbar" style="margin-top:4px;"><strong>Telefones (${phones.length})</strong><button class="btn btn-sm" onclick="openPhoneModal(${uid}, null, '${ownerType}', ${ownerId})">+ Telefone</button></div>
+      <div class="toolbar" style="margin-top:4px;"><strong>Telefones (${phones.length})</strong>${sup ? `<button class="btn btn-sm" onclick="openPhoneModal(${uid}, null, '${ownerType}', ${ownerId})">+ Telefone</button>` : ''}</div>
       <div style="display:flex; flex-wrap:wrap; gap:8px;">
         ${phones.map(t => `
           <span class="badge" style="padding:6px 10px;">
             <span class="tabular">${fmtPhone(t.numeroTelefone)}</span>
-            <button class="btn-ghost" style="border:none; cursor:pointer; color:var(--primary); font-weight:600;" onclick="openPhoneModal(${uid}, ${t.idTelefone}, '${ownerType}', ${ownerId})">editar</button>
-            <button class="btn-ghost" style="border:none; cursor:pointer; color:var(--danger);" onclick="deletePhone(${t.idTelefone}, '${ownerType}', ${ownerId})">✕</button>
+            ${sup ? `<button class="btn-ghost" style="border:none; cursor:pointer; color:var(--primary); font-weight:600;" onclick="openPhoneModal(${uid}, ${t.idTelefone}, '${ownerType}', ${ownerId})">editar</button><button class="btn-ghost" style="border:none; cursor:pointer; color:var(--danger);" onclick="deletePhone(${t.idTelefone}, '${ownerType}', ${ownerId})">✕</button>` : ''}
           </span>`).join('') || '<span class="text-muted">Nenhum telefone.</span>'}
       </div>
     </div>
   `;
 }
 function openAddressModal(uid, idEnd, ownerType, ownerId) {
+  if (!requireSuperior('gerenciar endereços')) return;
   const a = idEnd ? db.Endereco.find(x => x.idEndereco === idEnd) : { logradouro: '', numero: '', complemento: '', bairro: '', cidade: 'Garanhuns', estado: 'PE', cep: '' };
   openModal(idEnd ? 'Editar Endereço (RF17)' : 'Novo Endereço (RF15)', `Usuario #${uid}`, `
     <form id="addr-form" style="display:flex; flex-direction:column; gap:12px;">
@@ -836,11 +985,13 @@ function openAddressModal(uid, idEnd, ownerType, ownerId) {
   };
 }
 function deleteAddress(idEnd, ownerType, ownerId) {
+  if (!requireSuperior('excluir endereços')) return;
   confirmAction('Excluir Endereço (RF18)', 'Remover este endereço?', 'Excluir', () => {
     db.Endereco = db.Endereco.filter(x => x.idEndereco !== idEnd); saveDB(); renderCurrentPage(); showToast('Endereço excluído.'); refreshOwnerDetail(ownerType, ownerId);
   });
 }
 function openPhoneModal(uid, idTel, ownerType, ownerId) {
+  if (!requireSuperior('gerenciar telefones')) return;
   const t = idTel ? db.Telefone.find(x => x.idTelefone === idTel) : { numeroTelefone: '' };
   openModal(idTel ? 'Editar Telefone (RF21)' : 'Novo Telefone (RF19)', `Usuario #${uid}`, `
     <form id="tel-form" style="display:flex; flex-direction:column; gap:12px;">
@@ -860,46 +1011,53 @@ function openPhoneModal(uid, idTel, ownerType, ownerId) {
   };
 }
 function deletePhone(idTel, ownerType, ownerId) {
+  if (!requireSuperior('excluir telefones')) return;
   confirmAction('Excluir Telefone (RF22)', 'Remover este telefone?', 'Excluir', () => {
     db.Telefone = db.Telefone.filter(x => x.idTelefone !== idTel); saveDB(); renderCurrentPage(); showToast('Telefone removido.'); refreshOwnerDetail(ownerType, ownerId);
   });
 }
 
 // ============================================================================
-// PÁGINA: FUNCIONÁRIOS, CARGOS E HORÁRIOS (RF07-RF22 + .MWB)
+// PÁGINA: FUNCIONÁRIOS, CARGOS, PERMISSÕES E HORÁRIOS (RF07-RF22 + .MWB)
 // ============================================================================
 function renderStaffPage() {
+  const sup = isSuperior();
   const tab = subTab.staff || 'FUNCIONARIOS';
-  const q = (filters.staffSearch || '').toLowerCase();
-  const hlCargo = tutState.active && tutState.phase === 1 && tutState.step === 1;
-  const hlFunc = tutState.active && tutState.phase === 1 && tutState.step === 2;
+  const q = (filters.staffSearch || '').toLowerCase().trim();
+  const qDig = onlyDigits(q);
+  const hlCargo = sup && tutState.active && tutState.phase === 1 && tutState.step === 1;
+  const hlFunc = sup && tutState.active && tutState.phase === 1 && tutState.step === 2;
 
   let body = '';
   if (tab === 'FUNCIONARIOS') {
-    const list = db.Funcionario.filter(f => !q || f.nomeCompleto.toLowerCase().includes(q) || (f.matricula || '').toLowerCase().includes(q) || f.cpf.includes(onlyDigits(q) || '___'));
+    const list = db.Funcionario.filter(f => !q || String(f.idFuncionario) === q || f.nomeCompleto.toLowerCase().includes(q) || (f.matricula || '').toLowerCase().includes(q) || (qDig && f.cpf.includes(qDig)) || getCargoName(f.Cargo_idCargo).toLowerCase().includes(q));
     body = `
       <div class="card" style="overflow:hidden;">
         <div class="toolbar" style="padding:14px 16px; border-bottom:1px solid var(--border);">
-          <input class="input" style="max-width:320px;" type="search" value="${esc(filters.staffSearch)}" oninput="filters.staffSearch=this.value; renderCurrentPage();" placeholder="Buscar por nome, matrícula ou CPF..." />
-          <button class="btn btn-primary ${hlFunc ? 'tutorial-pulse' : ''}" onclick="openFuncionarioModal()">+ Novo Funcionário</button>
+          <input class="input" style="max-width:340px;" type="search" value="${esc(filters.staffSearch)}" oninput="filters.staffSearch=this.value; renderCurrentPage();" placeholder="Buscar por ID, nome, matrícula, CPF ou cargo..." />
+          ${sup ? `<button class="btn btn-primary ${hlFunc ? 'tutorial-pulse' : ''}" onclick="openFuncionarioModal()">+ Novo Funcionário</button>` : '<span class="badge">Somente visualização</span>'}
         </div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Matrícula</th><th>Funcionário</th><th>Cargo / Salário</th><th>CPF</th><th>Contatos</th><th style="text-align:right;">Ações</th></tr></thead>
+            <thead><tr><th>ID / Matrícula</th><th>Funcionário</th><th>Cargo / Salário</th><th>Permissão</th><th>CPF</th><th style="text-align:right;">Ações</th></tr></thead>
             <tbody>
               ${list.map(f => {
                 const c = db.Cargo.find(x => x.idCargo === f.Cargo_idCargo);
+                const eff = getFuncionarioEffectivePermission(f);
+                const isCustom = f.nivelPermissao && f.nivelPermissao !== 'HERDAR_CARGO';
                 return `
                   <tr>
-                    <td class="fw-bold tabular">${esc(f.matricula)}</td>
-                    <td><div class="fw-semi">${esc(f.nomeCompleto)}</div><div class="text-muted" style="font-size:11.5px;">${esc(f.email || '')}</div></td>
+                    <td><div class="fw-bold tabular">#${f.idFuncionario}</div><div class="text-muted tabular" style="font-size:11.5px;">${esc(f.matricula)}</div></td>
+                    <td><div class="fw-semi">${esc(f.nomeCompleto)}</div><div class="text-muted" style="font-size:11.5px;">${esc(f.email || '')} • ${getPhonesByUser(f.Usuario_idUsuario).length} tel. / ${getAddressesByUser(f.Usuario_idUsuario).length} end.</div></td>
                     <td><div class="fw-semi">${esc(c?.nomeCargo || '—')}</div><div class="text-muted tabular" style="font-size:11.5px;">${c ? fmtMoney(c.valorSalario) : ''}</div></td>
+                    <td>
+                      ${badge(PERMISSION_META[eff].short, PERMISSION_META[eff].color)}
+                      <div class="text-muted" style="font-size:11px; margin-top:2px;">${isCustom ? 'Personalizada' : 'Do cargo'}</div>
+                    </td>
                     <td class="tabular">${fmtCPF(f.cpf)}</td>
-                    <td class="text-muted">${getPhonesByUser(f.Usuario_idUsuario).length} tel. • ${getAddressesByUser(f.Usuario_idUsuario).length} end.</td>
                     <td style="text-align:right; white-space:nowrap;">
                       <button class="btn btn-sm" onclick="openFuncionarioDetail(${f.idFuncionario})">Contatos</button>
-                      <button class="btn btn-sm" onclick="openFuncionarioModal(${f.idFuncionario})">Editar</button>
-                      <button class="btn btn-sm text-danger" onclick="deleteFuncionario(${f.idFuncionario})">Excluir</button>
+                      ${sup ? `<button class="btn btn-sm" onclick="openFuncionarioModal(${f.idFuncionario})">Editar</button> <button class="btn btn-sm text-danger" onclick="deleteFuncionario(${f.idFuncionario})">Excluir</button>` : ''}
                     </td>
                   </tr>`;
               }).join('') || '<tr><td colspan="6" style="text-align:center;" class="text-muted">Nenhum funcionário encontrado.</td></tr>'}
@@ -908,44 +1066,58 @@ function renderStaffPage() {
         </div>
       </div>`;
   } else if (tab === 'CARGOS') {
+    const list = db.Cargo.filter(c => !q || String(c.idCargo) === q || c.nomeCargo.toLowerCase().includes(q) || c.descricao.toLowerCase().includes(q));
     body = `
       <div class="card card-pad">
         <div class="toolbar" style="margin-bottom:16px;">
-          <div class="fw-bold">Cargos Cadastrados (RF07–RF10)</div>
-          <button class="btn btn-primary ${hlCargo ? 'tutorial-pulse' : ''}" onclick="openCargoModal()">+ Novo Cargo</button>
+          <input class="input" style="max-width:340px;" type="search" value="${esc(filters.staffSearch)}" oninput="filters.staffSearch=this.value; renderCurrentPage();" placeholder="Buscar cargo por ID, nome ou descrição (RF08)..." />
+          ${sup ? `<button class="btn btn-primary ${hlCargo ? 'tutorial-pulse' : ''}" onclick="openCargoModal()">+ Novo Cargo</button>` : '<span class="badge">Somente visualização</span>'}
         </div>
         <div class="grid-3">
-          ${db.Cargo.map(c => `
-            <div style="padding:16px; border:1px solid var(--border); border-radius:12px; background:var(--surface-alt); display:flex; flex-direction:column; justify-content:space-between; gap:10px;">
-              <div>
-                <div class="toolbar"><strong>${esc(c.nomeCargo)}</strong><span class="badge tabular">#${c.idCargo}</span></div>
-                <div class="text-primary fw-bold tabular" style="margin-top:4px; font-size:15px;">${fmtMoney(c.valorSalario)}</div>
-                <p class="text-muted" style="margin:8px 0 0; font-size:12px;">${esc(c.descricao)}</p>
-              </div>
-              <div class="toolbar" style="padding-top:10px; border-top:1px solid var(--border);">
-                <span class="text-muted" style="font-size:12px;">${db.Funcionario.filter(f => f.Cargo_idCargo === c.idCargo).length} funcionário(s)</span>
-                <div style="display:flex; gap:6px;">
-                  <button class="btn btn-sm" onclick="openCargoModal(${c.idCargo})">Editar</button>
-                  <button class="btn btn-sm text-danger" onclick="deleteCargo(${c.idCargo})">Excluir</button>
+          ${list.length ? list.map(c => {
+            const p = getCargoPermission(c);
+            return `
+              <div style="padding:18px; border:1px solid var(--border); border-radius:16px; background:var(--surface-alt); display:flex; flex-direction:column; justify-content:space-between; gap:12px;">
+                <div>
+                  <div class="toolbar"><strong>${esc(c.nomeCargo)}</strong><span class="badge tabular">#${c.idCargo}</span></div>
+                  <div class="text-primary fw-bold tabular" style="margin-top:4px; font-size:16px;">${fmtMoney(c.valorSalario)}</div>
+                  <div style="margin-top:8px;">${badge(PERMISSION_META[p].label, PERMISSION_META[p].color)}</div>
+                  <p class="text-muted" style="margin:8px 0 0; font-size:12px;">${esc(c.descricao)}</p>
                 </div>
-              </div>
-            </div>`).join('')}
+                <div class="toolbar" style="padding-top:10px; border-top:1px solid var(--border);">
+                  <span class="text-muted" style="font-size:12px;">${db.Funcionario.filter(f => f.Cargo_idCargo === c.idCargo).length} funcionário(s)</span>
+                  ${sup ? `<div style="display:flex; gap:6px;"><button class="btn btn-sm" onclick="openCargoModal(${c.idCargo})">Editar</button><button class="btn btn-sm text-danger" onclick="deleteCargo(${c.idCargo})">Excluir</button></div>` : ''}
+                </div>
+              </div>`;
+          }).join('') : '<div class="text-muted">Nenhum cargo encontrado.</div>'}
         </div>
       </div>`;
   } else {
     body = `
       <div class="card" style="overflow:hidden;">
         <div class="toolbar" style="padding:14px 16px; border-bottom:1px solid var(--border);">
-          <div><strong>Controle de Horários / Ponto (.mwb)</strong><div class="text-muted" style="font-size:12px;">Tabelas Horarios e RegistrosDeHorarios</div></div>
-          <button class="btn btn-primary" onclick="openPontoModal()">+ Registrar Ponto</button>
+          <div><strong>Horários de Início e Fim / Ponto (.mwb)</strong><div class="text-muted" style="font-size:12px;">Todos os cargos podem definir ou editar seus horários de início e fim de expediente.</div></div>
+          <button class="btn btn-primary" onclick="openPontoModal()">+ Definir Horário (Início/Fim)</button>
         </div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Data</th><th>Funcionário</th><th>Entrada</th><th>Saída Almoço</th><th>Volta Almoço</th><th>Saída</th><th style="text-align:right;">Ação</th></tr></thead>
+            <thead><tr><th>Data</th><th>Funcionário</th><th>Início (Entrada)</th><th>Saída Almoço</th><th>Volta Almoço</th><th>Fim (Saída)</th><th style="text-align:right;">Ações</th></tr></thead>
             <tbody>
               ${[...db.RegistrosDeHorarios].reverse().map(r => {
                 const h = db.Horarios.find(x => x.idHorarios === r.idHorarios) || {};
-                return `<tr><td class="fw-semi tabular">${fmtDateBR(r.data)}</td><td>${esc(getFuncionarioName(r.Funcionario_idFuncionario))}</td><td class="tabular">${esc(h.entrada || '—')}</td><td class="tabular">${esc(h.saidaAlmoco || '—')}</td><td class="tabular">${esc(h.voltaAlmoco || '—')}</td><td class="tabular">${esc(h.saida || '—')}</td><td style="text-align:right;"><button class="btn btn-sm text-danger" onclick="deletePonto(${r.idRegistroHorario})">Excluir</button></td></tr>`;
+                return `
+                  <tr>
+                    <td class="fw-semi tabular">${fmtDateBR(r.data)}</td>
+                    <td>${esc(getFuncionarioName(r.Funcionario_idFuncionario))}</td>
+                    <td class="tabular fw-semi">${esc(h.entrada || '—')}</td>
+                    <td class="tabular">${esc(h.saidaAlmoco || '—')}</td>
+                    <td class="tabular">${esc(h.voltaAlmoco || '—')}</td>
+                    <td class="tabular fw-semi">${esc(h.saida || '—')}</td>
+                    <td style="text-align:right; white-space:nowrap;">
+                      <button class="btn btn-soft btn-sm" onclick="openPontoModal(${r.idRegistroHorario})">Editar Início/Fim</button>
+                      ${sup ? `<button class="btn btn-sm text-danger" onclick="deletePonto(${r.idRegistroHorario})">Excluir</button>` : ''}
+                    </td>
+                  </tr>`;
               }).join('')}
             </tbody>
           </table>
@@ -954,53 +1126,90 @@ function renderStaffPage() {
   }
 
   return `
+    ${renderPermissionBanner()}
     <div class="tabs fade-in">
-      <button class="tab-btn ${tab === 'FUNCIONARIOS' ? 'active' : ''}" onclick="subTab.staff='FUNCIONARIOS'; renderCurrentPage();">Funcionários (${db.Funcionario.length})</button>
-      <button class="tab-btn ${tab === 'CARGOS' ? 'active' : ''}" onclick="subTab.staff='CARGOS'; renderCurrentPage();">Cargos (${db.Cargo.length})</button>
-      <button class="tab-btn ${tab === 'HORARIOS' ? 'active' : ''}" onclick="subTab.staff='HORARIOS'; renderCurrentPage();">Horários / Ponto (${db.RegistrosDeHorarios.length})</button>
+      <button class="tab-btn ${tab === 'FUNCIONARIOS' ? 'active' : ''}" onclick="subTab.staff='FUNCIONARIOS'; filters.staffSearch=''; renderCurrentPage();">Funcionários (${db.Funcionario.length})</button>
+      <button class="tab-btn ${tab === 'CARGOS' ? 'active' : ''}" onclick="subTab.staff='CARGOS'; filters.staffSearch=''; renderCurrentPage();">Cargos & Permissões (${db.Cargo.length})</button>
+      <button class="tab-btn ${tab === 'HORARIOS' ? 'active' : ''}" onclick="subTab.staff='HORARIOS'; renderCurrentPage();">Horários Início/Fim (${db.RegistrosDeHorarios.length})</button>
     </div>
     <div class="fade-in">${body}</div>
   `;
 }
 
 function openCargoModal(id = null) {
-  const c = id ? db.Cargo.find(x => x.idCargo === id) : { nomeCargo: '', valorSalario: '', descricao: '' };
-  openModal(id ? 'Editar Cargo (RF09)' : 'Cadastrar Cargo (RF07)', 'Tabela Cargo', `
+  if (!requireSuperior(id ? 'editar cargos e permissões' : 'cadastrar cargos')) return;
+  const c = id ? db.Cargo.find(x => x.idCargo === id) : { nomeCargo: '', valorSalario: '', descricao: '', nivelPermissao: 'OPERACIONAL' };
+  const perm = getCargoPermission(c);
+  openModal(id ? 'Editar Cargo e Permissões (RF09)' : 'Cadastrar Cargo (RF07)', 'Defina o cargo, salário base e o nível de permissão no sistema.', `
     <form id="cargo-form" style="display:flex; flex-direction:column; gap:12px;">
-      <div><label class="field-label">Nome do Cargo *</label><input id="c-nome" class="input" required value="${esc(c.nomeCargo)}" /></div>
-      <div><label class="field-label">Salário Base (R$) *</label><input id="c-sal" class="input" type="number" step="0.01" required value="${esc(c.valorSalario)}" /></div>
-      <div><label class="field-label">Descrição *</label><textarea id="c-desc" class="textarea" rows="3" required>${esc(c.descricao)}</textarea></div>
+      <div><label class="field-label">Nome do Cargo *</label><input id="c-nome" class="input" required value="${esc(c.nomeCargo)}" placeholder="Ex: Coordenador, Supervisor, Motorista..." /></div>
+      <div class="form-grid">
+        <div><label class="field-label">Salário Base (R$) *</label><input id="c-sal" class="input" type="number" step="0.01" required value="${esc(c.valorSalario)}" /></div>
+        <div>
+          <label class="field-label">Nível de Permissão *</label>
+          <select id="c-perm" class="select" onchange="updateCargoPermHint(this.value)">
+            <option value="SUPERIOR" ${perm === 'SUPERIOR' ? 'selected' : ''}>Cargo Superior (Coordenador / Supervisor) — Acesso Total</option>
+            <option value="OPERACIONAL" ${perm === 'OPERACIONAL' ? 'selected' : ''}>Cargo Operacional (Demais cargos) — Ver e Confirmar</option>
+          </select>
+        </div>
+      </div>
+      <div id="c-perm-hint" class="tip-bar" style="font-size:12px;">${PERMISSION_META[perm].desc}</div>
+      <div><label class="field-label">Descrição das Atribuições *</label><textarea id="c-desc" class="textarea" rows="3" required>${esc(c.descricao)}</textarea></div>
       <div class="modal-foot"><button type="button" class="btn" onclick="closeModal()">Cancelar</button><button type="submit" class="btn btn-primary">Salvar Cargo</button></div>
     </form>
   `);
   document.getElementById('cargo-form').onsubmit = (e) => {
     e.preventDefault();
-    const data = { nomeCargo: document.getElementById('c-nome').value.trim(), valorSalario: parseFloat(document.getElementById('c-sal').value) || 0, descricao: document.getElementById('c-desc').value.trim() };
-    if (id) { Object.assign(c, data); showToast('Cargo atualizado!'); }
+    const data = {
+      nomeCargo: document.getElementById('c-nome').value.trim(),
+      valorSalario: parseFloat(document.getElementById('c-sal').value) || 0,
+      descricao: document.getElementById('c-desc').value.trim(),
+      nivelPermissao: document.getElementById('c-perm').value
+    };
+    if (id) { Object.assign(c, data); showToast('Cargo e permissões atualizados!'); }
     else { db.Cargo.push({ idCargo: db.nextIds.Cargo++, ...data }); showToast('Cargo cadastrado!'); notifyRegistrationCompleted('Cargo'); }
     saveDB(); closeModal(); renderCurrentPage();
   };
 }
+function updateCargoPermHint(val) {
+  const el = document.getElementById('c-perm-hint');
+  if (el && PERMISSION_META[val]) el.textContent = PERMISSION_META[val].desc;
+}
+
 function deleteCargo(id) {
+  if (!requireSuperior('excluir cargos')) return;
   if (db.Funcionario.some(f => f.Cargo_idCargo === id)) return showToast('Cargo vinculado a funcionários (FK).', 'error');
   confirmAction('Excluir Cargo (RF10)', 'Deseja remover este cargo?', 'Excluir', () => {
     db.Cargo = db.Cargo.filter(c => c.idCargo !== id); saveDB(); renderCurrentPage(); showToast('Cargo excluído.');
   });
 }
+
 function openFuncionarioModal(idFunc = null) {
+  if (!requireSuperior(idFunc ? 'editar funcionários e permissões' : 'cadastrar funcionários')) return;
   const isEdit = !!idFunc;
-  const f = isEdit ? db.Funcionario.find(x => x.idFuncionario === idFunc) : { nomeCompleto: '', cpf: '', matricula: `REC-00${db.nextIds.Funcionario}`, email: '', Cargo_idCargo: db.Cargo[0]?.idCargo };
+  const f = isEdit ? db.Funcionario.find(x => x.idFuncionario === idFunc) : { nomeCompleto: '', cpf: '', matricula: `REC-00${db.nextIds.Funcionario}`, email: '', nivelPermissao: 'HERDAR_CARGO', Cargo_idCargo: db.Cargo[0]?.idCargo };
   const addr = isEdit ? (getAddressesByUser(f.Usuario_idUsuario)[0] || {}) : { logradouro: '', numero: '', complemento: '', bairro: '', cidade: 'Garanhuns', estado: 'PE', cep: '' };
   const phone = isEdit ? (getPhonesByUser(f.Usuario_idUsuario)[0]?.numeroTelefone || '') : '';
-  openModal(isEdit ? 'Editar Funcionário (RF13)' : 'Cadastrar Funcionário (RF11)', 'Vínculo com Cargo, Endereço e Telefone.', `
+  const fPerm = f.nivelPermissao || 'HERDAR_CARGO';
+
+  openModal(isEdit ? 'Editar Funcionário e Permissões (RF13)' : 'Cadastrar Funcionário (RF11)', 'Vínculo com Cargo, Nível de Permissão, Endereço e Telefone.', `
     <form id="func-form" style="display:flex; flex-direction:column; gap:12px;">
       <div class="form-grid">
         <div class="col-span-2"><label class="field-label">Nome Completo *</label><input id="f-nome" class="input" required value="${esc(f.nomeCompleto)}" /></div>
-        <div><label class="field-label">Cargo *</label><select id="f-cargo" class="select">${db.Cargo.map(c => `<option value="${c.idCargo}" ${c.idCargo === f.Cargo_idCargo ? 'selected' : ''}>${esc(c.nomeCargo)}</option>`).join('')}</select></div>
+        <div><label class="field-label">Cargo *</label><select id="f-cargo" class="select" onchange="updateFuncPermHint()">${db.Cargo.map(c => `<option value="${c.idCargo}" ${c.idCargo === f.Cargo_idCargo ? 'selected' : ''}>${esc(c.nomeCargo)} (${getCargoPermission(c) === 'SUPERIOR' ? 'Superior' : 'Operacional'})</option>`).join('')}</select></div>
+        <div>
+          <label class="field-label">Nível de Permissão *</label>
+          <select id="f-perm" class="select" onchange="updateFuncPermHint()">
+            <option value="HERDAR_CARGO" ${fPerm === 'HERDAR_CARGO' ? 'selected' : ''}>Seguir permissão do Cargo (Padrão)</option>
+            <option value="SUPERIOR" ${fPerm === 'SUPERIOR' ? 'selected' : ''}>Cargo Superior — Ver, criar, editar e apagar</option>
+            <option value="OPERACIONAL" ${fPerm === 'OPERACIONAL' ? 'selected' : ''}>Operacional — Ver, confirmar coleta/triagem e horários</option>
+          </select>
+        </div>
+        <div class="col-span-2"><div id="f-perm-hint" class="tip-bar" style="font-size:12px;"></div></div>
         <div><label class="field-label">Matrícula *</label><input id="f-mat" class="input" required maxlength="10" value="${esc(f.matricula)}" /></div>
         <div><label class="field-label">CPF (11 dígitos) *</label><input id="f-cpf" class="input" required value="${esc(f.cpf)}" /></div>
         <div><label class="field-label">Telefone com DDD *</label><input id="f-tel" class="input" required value="${esc(phone)}" /></div>
-        <div class="col-span-2"><label class="field-label">E-mail</label><input id="f-email" class="input" type="email" value="${esc(f.email || '')}" /></div>
+        <div><label class="field-label">E-mail</label><input id="f-email" class="input" type="email" value="${esc(f.email || '')}" /></div>
       </div>
       <div class="form-grid-6" style="border-top:1px solid var(--border); padding-top:10px;">
         <div class="col-span-4"><input id="f-log" class="input" required value="${esc(addr.logradouro || '')}" placeholder="Logradouro *" /></div>
@@ -1014,88 +1223,154 @@ function openFuncionarioModal(idFunc = null) {
       <div class="modal-foot"><button type="button" class="btn" onclick="closeModal()">Cancelar</button><button type="submit" class="btn btn-primary">Salvar Funcionário</button></div>
     </form>
   `);
+  updateFuncPermHint(fPerm, f.Cargo_idCargo);
   document.getElementById('func-form').onsubmit = (e) => {
     e.preventDefault();
     const cpf = onlyDigits(document.getElementById('f-cpf').value);
     const tel = onlyDigits(document.getElementById('f-tel').value);
     const cep = onlyDigits(document.getElementById('f-cep').value);
+    const mat = document.getElementById('f-mat').value.trim();
     if (cpf.length !== 11 || tel.length < 10 || cep.length !== 8) return showToast('Verifique CPF (11), Telefone (10-11) e CEP (8).', 'error');
     if (isEdit) {
-      Object.assign(f, { nomeCompleto: document.getElementById('f-nome').value.trim(), Cargo_idCargo: Number(document.getElementById('f-cargo').value), matricula: document.getElementById('f-mat').value.trim(), cpf, email: document.getElementById('f-email').value.trim() });
+      Object.assign(f, {
+        nomeCompleto: document.getElementById('f-nome').value.trim(),
+        Cargo_idCargo: Number(document.getElementById('f-cargo').value),
+        nivelPermissao: document.getElementById('f-perm').value,
+        matricula: mat, cpf, email: document.getElementById('f-email').value.trim()
+      });
       const a = getAddressesByUser(f.Usuario_idUsuario)[0];
       if (a) Object.assign(a, { logradouro: document.getElementById('f-log').value.trim(), numero: document.getElementById('f-num').value.trim(), bairro: document.getElementById('f-bai').value.trim(), complemento: document.getElementById('f-cmp').value.trim(), cidade: document.getElementById('f-cid').value.trim(), estado: document.getElementById('f-uf').value.trim().toUpperCase(), cep });
       const t = getPhonesByUser(f.Usuario_idUsuario)[0]; if (t) t.numeroTelefone = tel;
-      saveDB(); closeModal(); renderCurrentPage(); showToast('Funcionário atualizado!');
+      saveDB(); closeModal(); renderCurrentPage(); showToast('Funcionário e permissões atualizados!');
     } else {
+      if (db.Funcionario.some(x => x.matricula === mat)) return showToast('Matrícula já cadastrada.', 'error');
       const uid = db.nextIds.Usuario++;
       db.Usuario.push({ idUsuario: uid, tipoUsuario: 'FUNCIONARIO', login: null });
-      db.Funcionario.push({ idFuncionario: db.nextIds.Funcionario++, nomeCompleto: document.getElementById('f-nome').value.trim(), cpf, matricula: document.getElementById('f-mat').value.trim(), email: document.getElementById('f-email').value.trim(), Usuario_idUsuario: uid, Cargo_idCargo: Number(document.getElementById('f-cargo').value) });
+      db.Funcionario.push({ idFuncionario: db.nextIds.Funcionario++, nomeCompleto: document.getElementById('f-nome').value.trim(), cpf, matricula: mat, email: document.getElementById('f-email').value.trim(), nivelPermissao: document.getElementById('f-perm').value, Usuario_idUsuario: uid, Cargo_idCargo: Number(document.getElementById('f-cargo').value) });
       db.Endereco.push({ idEndereco: db.nextIds.Endereco++, logradouro: document.getElementById('f-log').value.trim(), numero: document.getElementById('f-num').value.trim(), complemento: document.getElementById('f-cmp').value.trim(), bairro: document.getElementById('f-bai').value.trim(), cidade: document.getElementById('f-cid').value.trim(), estado: document.getElementById('f-uf').value.trim().toUpperCase(), cep, Usuario_idUsuario: uid });
       db.Telefone.push({ idTelefone: db.nextIds.Telefone++, numeroTelefone: tel, Usuario_idUsuario: uid });
       saveDB(); closeModal(); renderCurrentPage(); showToast('Funcionário cadastrado!'); notifyRegistrationCompleted('Funcionário');
     }
   };
 }
+function updateFuncPermHint(initialPerm, initialCargoId) {
+  const el = document.getElementById('f-perm-hint');
+  if (!el) return;
+  const sel = initialPerm || document.getElementById('f-perm')?.value || 'HERDAR_CARGO';
+  let eff = sel;
+  if (sel === 'HERDAR_CARGO') {
+    const cid = initialCargoId || Number(document.getElementById('f-cargo')?.value);
+    eff = getCargoPermission(db.Cargo.find(c => c.idCargo === cid));
+  }
+  const meta = PERMISSION_META[eff] || PERMISSION_META.OPERACIONAL;
+  el.innerHTML = `<strong>Permissão efetiva (${meta.short}):</strong> ${meta.desc}`;
+}
+
 function openFuncionarioDetail(idFunc) {
   const f = db.Funcionario.find(x => x.idFuncionario === idFunc);
   if (!f) return;
-  openModal(f.nomeCompleto, `Matrícula ${f.matricula} • ${getCargoName(f.Cargo_idCargo)}`, renderContactsSection(f.Usuario_idUsuario, 'func', f.idFuncionario));
+  const eff = getFuncionarioEffectivePermission(f);
+  openModal(f.nomeCompleto, `Matrícula ${f.matricula} • ${getCargoName(f.Cargo_idCargo)}`, `
+    <div style="margin-bottom:4px;">${badge(PERMISSION_META[eff].label, PERMISSION_META[eff].color)}</div>
+    ${renderContactsSection(f.Usuario_idUsuario, 'func', f.idFuncionario)}
+  `);
 }
 function deleteFuncionario(idFunc) {
+  if (!requireSuperior('excluir funcionários')) return;
   if (db.ordem_servico.some(o => o.Funcionario_idFuncionario === idFunc)) return showToast('Funcionário vinculado a OS (FK).', 'error');
   const f = db.Funcionario.find(x => x.idFuncionario === idFunc);
-  confirmAction('Excluir Funcionário (RF14)', `Excluir "${f.nomeCompleto}"?`, 'Excluir', () => {
+  confirmAction('Excluir Funcionário (RF14)', `Excluir "${f.nomeCompleto}" e seus endereços, telefones e horários?`, 'Excluir', () => {
     db.Endereco = db.Endereco.filter(x => x.Usuario_idUsuario !== f.Usuario_idUsuario);
     db.Telefone = db.Telefone.filter(x => x.Usuario_idUsuario !== f.Usuario_idUsuario);
+    db.RegistrosDeHorarios = db.RegistrosDeHorarios.filter(r => r.Funcionario_idFuncionario !== idFunc);
     db.Funcionario = db.Funcionario.filter(x => x.idFuncionario !== idFunc);
     db.Usuario = db.Usuario.filter(x => x.idUsuario !== f.Usuario_idUsuario);
     saveDB(); renderCurrentPage(); showToast('Funcionário excluído.');
   });
 }
-function openPontoModal() {
+
+function openPontoModal(idReg = null) {
+  const isEdit = !!idReg;
+  const reg = isEdit ? db.RegistrosDeHorarios.find(r => r.idRegistroHorario === idReg) : null;
+  const hor = reg ? db.Horarios.find(h => h.idHorarios === reg.idHorarios) : null;
   const today = new Date().toISOString().slice(0, 10);
-  openModal('Registrar Ponto', 'Tabelas Horarios e RegistrosDeHorarios', `
+  const defFuncId = reg ? reg.Funcionario_idFuncionario : (currentUser?.idFuncionario || db.Funcionario[0]?.idFuncionario);
+
+  openModal(isEdit ? 'Editar Horários de Início e Fim' : 'Definir Horários de Início e Fim', 'Tabelas Horarios e RegistrosDeHorarios (.mwb) — disponível para todos os cargos.', `
     <form id="ponto-form" style="display:flex; flex-direction:column; gap:12px;">
       <div class="form-grid">
-        <div><label class="field-label">Funcionário *</label><select id="pt-f" class="select">${db.Funcionario.map(f => `<option value="${f.idFuncionario}">${esc(f.nomeCompleto)}</option>`).join('')}</select></div>
-        <div><label class="field-label">Data *</label><input id="pt-d" class="input" type="date" value="${today}" required /></div>
-        <div><label class="field-label">Entrada</label><input id="pt-e" class="input" type="time" value="08:00" /></div>
-        <div><label class="field-label">Saída Almoço</label><input id="pt-sa" class="input" type="time" value="12:00" /></div>
-        <div><label class="field-label">Volta Almoço</label><input id="pt-va" class="input" type="time" value="13:00" /></div>
-        <div><label class="field-label">Saída</label><input id="pt-s" class="input" type="time" value="17:00" /></div>
+        <div>
+          <label class="field-label">Funcionário *</label>
+          <select id="pt-f" class="select" ${!isSuperior() ? 'disabled' : ''}>
+            ${db.Funcionario.map(f => `<option value="${f.idFuncionario}" ${f.idFuncionario === defFuncId ? 'selected' : ''}>${esc(f.nomeCompleto)}</option>`).join('')}
+          </select>
+        </div>
+        <div><label class="field-label">Data *</label><input id="pt-d" class="input" type="date" value="${reg ? reg.data : today}" required /></div>
+        <div><label class="field-label">Início (Entrada) *</label><input id="pt-e" class="input" type="time" required value="${hor ? hor.entrada : '08:00'}" /></div>
+        <div><label class="field-label">Saída Almoço</label><input id="pt-sa" class="input" type="time" value="${hor ? hor.saidaAlmoco : '12:00'}" /></div>
+        <div><label class="field-label">Volta Almoço</label><input id="pt-va" class="input" type="time" value="${hor ? hor.voltaAlmoco : '13:00'}" /></div>
+        <div><label class="field-label">Fim (Saída) *</label><input id="pt-s" class="input" type="time" required value="${hor ? hor.saida : '17:00'}" /></div>
       </div>
-      <div class="modal-foot"><button type="button" class="btn" onclick="closeModal()">Cancelar</button><button type="submit" class="btn btn-primary">Salvar Ponto</button></div>
+      <div class="modal-foot"><button type="button" class="btn" onclick="closeModal()">Cancelar</button><button type="submit" class="btn btn-primary">Salvar Horários</button></div>
     </form>
   `);
   document.getElementById('ponto-form').onsubmit = (e) => {
     e.preventDefault();
-    const hid = db.nextIds.Horarios++;
-    db.Horarios.push({ idHorarios: hid, entrada: document.getElementById('pt-e').value, saidaAlmoco: document.getElementById('pt-sa').value, voltaAlmoco: document.getElementById('pt-va').value, saida: document.getElementById('pt-s').value });
-    db.RegistrosDeHorarios.push({ idRegistroHorario: db.nextIds.RegistrosDeHorarios++, idHorarios: hid, data: document.getElementById('pt-d').value, Funcionario_idFuncionario: Number(document.getElementById('pt-f').value) });
-    saveDB(); closeModal(); renderCurrentPage(); showToast('Ponto registrado!');
+    const funcId = isSuperior() ? Number(document.getElementById('pt-f').value) : defFuncId;
+    const hData = {
+      entrada: document.getElementById('pt-e').value,
+      saidaAlmoco: document.getElementById('pt-sa').value,
+      voltaAlmoco: document.getElementById('pt-va').value,
+      saida: document.getElementById('pt-s').value
+    };
+    if (isEdit && reg) {
+      reg.data = document.getElementById('pt-d').value;
+      reg.Funcionario_idFuncionario = funcId;
+      // Cria novo registro de Horarios se o antigo for compartilhado por outro ponto
+      const shared = db.RegistrosDeHorarios.filter(r => r.idHorarios === reg.idHorarios).length > 1;
+      if (hor && !shared) { Object.assign(hor, hData); }
+      else {
+        const hid = db.nextIds.Horarios++;
+        db.Horarios.push({ idHorarios: hid, ...hData });
+        reg.idHorarios = hid;
+      }
+      showToast('Horários de início e fim atualizados!');
+    } else {
+      const hid = db.nextIds.Horarios++;
+      db.Horarios.push({ idHorarios: hid, ...hData });
+      db.RegistrosDeHorarios.push({ idRegistroHorario: db.nextIds.RegistrosDeHorarios++, idHorarios: hid, data: document.getElementById('pt-d').value, Funcionario_idFuncionario: funcId });
+      showToast('Horários de início e fim registrados!');
+    }
+    saveDB(); closeModal(); renderCurrentPage();
   };
 }
-function deletePonto(id) { db.RegistrosDeHorarios = db.RegistrosDeHorarios.filter(r => r.idRegistroHorario !== id); saveDB(); renderCurrentPage(); }
+function deletePonto(id) {
+  if (!requireSuperior('excluir registros de horário')) return;
+  db.RegistrosDeHorarios = db.RegistrosDeHorarios.filter(r => r.idRegistroHorario !== id);
+  saveDB(); renderCurrentPage(); showToast('Registro de horário removido.');
+}
 
 // ============================================================================
-// PÁGINA: MATERIAIS (RF31-RF34)
+// PÁGINA: MATERIAIS RECICLÁVEIS (RF31-RF34)
 // ============================================================================
 function renderMaterialsPage() {
-  const q = (filters.materialSearch || '').toLowerCase();
+  const sup = isSuperior();
+  const q = (filters.materialSearch || '').toLowerCase().trim();
   const st = filters.materialStatus || 'TODOS';
   const list = db.material.filter(m => (st === 'TODOS' || m.status === st) && (!q || m.tipo.toLowerCase().includes(q) || String(m.id_material) === q));
-  const hl = tutState.active && tutState.phase === 2 && tutState.step === 0;
+  const hl = sup && tutState.active && tutState.phase === 2 && tutState.step === 0;
   return `
-    <div class="tip-bar fade-in"><strong>Ciclo do Material:</strong> Bruto Recebido → Triado → Tratado → Vendido. Clique em "Avançar" para evoluir rapidamente.</div>
+    ${renderPermissionBanner()}
+    <div class="tip-bar fade-in"><strong>Ciclo do Material (RF31–RF34):</strong> Bruto Recebido → Triado → Tratado → Vendido. Operadores podem confirmar <strong>Triagem Completa</strong> e registrar a pesagem real.</div>
     <div class="toolbar fade-in">
       <div class="tabs">
         ${['TODOS', 'BRUTO_RECEBIDO', 'TRIADO', 'TRATADO', 'VENDIDO'].map(k => `<button class="tab-btn ${st === k ? 'active' : ''}" onclick="filters.materialStatus='${k}'; renderCurrentPage();">${k === 'TODOS' ? `Todos (${db.material.length})` : `${MATERIAL_STATUS[k].label} (${db.material.filter(m => m.status === k).length})`}</button>`).join('')}
       </div>
-      <button class="btn btn-primary ${hl ? 'tutorial-pulse' : ''}" onclick="openMaterialModal()">+ Novo Material</button>
+      ${sup ? `<button class="btn btn-primary ${hl ? 'tutorial-pulse' : ''}" onclick="openMaterialModal()">+ Novo Material</button>` : '<span class="badge">Confirmação de triagem liberada</span>'}
     </div>
     <div class="card fade-in" style="overflow:hidden;">
       <div style="padding:14px 16px; border-bottom:1px solid var(--border);">
-        <input class="input" style="max-width:340px;" type="search" value="${esc(filters.materialSearch)}" oninput="filters.materialSearch=this.value; renderCurrentPage();" placeholder="Buscar por tipo ou ID..." />
+        <input class="input" style="max-width:340px;" type="search" value="${esc(filters.materialSearch)}" oninput="filters.materialSearch=this.value; renderCurrentPage();" placeholder="Buscar por ID ou tipo (RF32)..." />
       </div>
       <div class="table-wrap">
         <table>
@@ -1103,6 +1378,7 @@ function renderMaterialsPage() {
           <tbody>
             ${list.map(m => {
               const info = MATERIAL_STATUS[m.status];
+              const canOpAdvance = m.status === 'BRUTO_RECEBIDO' || m.status === 'TRIADO';
               return `
                 <tr>
                   <td class="fw-bold tabular">#${m.id_material}</td>
@@ -1110,9 +1386,8 @@ function renderMaterialsPage() {
                   <td class="fw-bold tabular">${fmtKg(m.peso_kg)}</td>
                   <td>${badge(info.label, info.color)}</td>
                   <td style="text-align:right; white-space:nowrap;">
-                    ${info.next ? `<button class="btn btn-soft btn-sm" onclick="advanceMaterialStatus(${m.id_material})">Avançar → ${MATERIAL_STATUS[info.next].label}</button>` : ''}
-                    <button class="btn btn-sm" onclick="openMaterialModal(${m.id_material})">Editar</button>
-                    <button class="btn btn-sm text-danger" onclick="deleteMaterial(${m.id_material})">Excluir</button>
+                    ${info.next && (sup || canOpAdvance) ? `<button class="btn btn-soft btn-sm" onclick="advanceMaterialStatus(${m.id_material})">${info.actionLabel}</button>` : ''}
+                    ${sup ? `<button class="btn btn-sm" onclick="openMaterialModal(${m.id_material})">Editar</button> <button class="btn btn-sm text-danger" onclick="deleteMaterial(${m.id_material})">Excluir</button>` : (canOpAdvance ? `<button class="btn btn-sm" onclick="openConfirmTriageModal(${m.id_material})">Pesagem / Triagem</button>` : '')}
                   </td>
                 </tr>`;
             }).join('') || '<tr><td colspan="5" style="text-align:center;" class="text-muted">Nenhum material encontrado.</td></tr>'}
@@ -1122,7 +1397,34 @@ function renderMaterialsPage() {
     </div>
   `;
 }
+
+function openConfirmTriageModal(id) {
+  const m = db.material.find(x => x.id_material === id);
+  if (!m) return;
+  openModal(`Confirmar Triagem — Lote #${m.id_material} (RF33)`, `${m.tipo}`, `
+    <form id="triage-form" style="display:flex; flex-direction:column; gap:12px;">
+      <div><label class="field-label">Peso Efetivo Pesado (kg) *</label><input id="tr-p" class="input" type="number" step="0.001" min="0.01" required value="${esc(m.peso_kg)}" /></div>
+      <div>
+        <label class="field-label">Confirmar Etapa *</label>
+        <select id="tr-s" class="select">
+          <option value="TRIADO" ${m.status === 'BRUTO_RECEBIDO' || m.status === 'TRIADO' ? 'selected' : ''}>Triagem Completa (TRIADO)</option>
+          <option value="TRATADO" ${m.status === 'TRATADO' ? 'selected' : ''}>Tratamento Concluído (TRATADO)</option>
+        </select>
+      </div>
+      <div class="modal-foot"><button type="button" class="btn" onclick="closeModal()">Cancelar</button><button type="submit" class="btn btn-primary">Confirmar Triagem ✓</button></div>
+    </form>
+  `);
+  document.getElementById('triage-form').onsubmit = (e) => {
+    e.preventDefault();
+    m.peso_kg = parseFloat(document.getElementById('tr-p').value) || m.peso_kg;
+    m.status = document.getElementById('tr-s').value;
+    saveDB(); closeModal(); renderCurrentPage();
+    showToast(`Lote #${m.id_material} confirmado como ${MATERIAL_STATUS[m.status].label}!`);
+  };
+}
+
 function openMaterialModal(id = null) {
+  if (!requireSuperior(id ? 'editar cadastro completo de materiais' : 'cadastrar novos materiais')) return;
   const m = id ? db.material.find(x => x.id_material === id) : { tipo: '', peso_kg: '', status: 'BRUTO_RECEBIDO' };
   openModal(id ? 'Editar Material (RF33)' : 'Novo Material (RF31)', 'Tabela material', `
     <form id="mat-form" style="display:flex; flex-direction:column; gap:12px;">
@@ -1143,9 +1445,16 @@ function openMaterialModal(id = null) {
 }
 function advanceMaterialStatus(id) {
   const m = db.material.find(x => x.id_material === id);
-  if (m && MATERIAL_STATUS[m.status].next) { m.status = MATERIAL_STATUS[m.status].next; saveDB(); renderCurrentPage(); showToast(`Status atualizado para ${MATERIAL_STATUS[m.status].label}!`); }
+  if (!m) return;
+  const next = MATERIAL_STATUS[m.status].next;
+  if (!next) return;
+  if (next === 'VENDIDO' && !requireSuperior('marcar material como vendido')) return;
+  m.status = next;
+  saveDB(); renderCurrentPage();
+  showToast(`Lote #${m.id_material} atualizado para ${MATERIAL_STATUS[m.status].label}!`);
 }
 function deleteMaterial(id) {
+  if (!requireSuperior('excluir materiais')) return;
   confirmAction('Excluir Material (RF34)', `Remover o material #${id}?`, 'Excluir', () => {
     db.ordem_servico_material = db.ordem_servico_material.filter(l => l.material_id_material !== id);
     db.material = db.material.filter(m => m.id_material !== id);
@@ -1154,29 +1463,33 @@ function deleteMaterial(id) {
 }
 
 // ============================================================================
-// PÁGINA: ORDENS DE SERVIÇO (RF35-RF39)
+// PÁGINA: ORDENS DE SERVIÇO + ROTA GPS (RF35-RF39)
 // ============================================================================
 function renderOrdersPage() {
-  const q = (filters.osSearch || '').toLowerCase();
+  const sup = isSuperior();
+  const q = (filters.osSearch || '').toLowerCase().trim();
   const ft = filters.osType || 'TODOS';
   const fs = filters.osStatus || 'TODOS';
-  const hl = tutState.active && tutState.phase === 2 && tutState.step === 1;
+  const hl = sup && tutState.active && tutState.phase === 2 && tutState.step === 1;
   const list = [...db.ordem_servico].sort((a, b) => b.id_os - a.id_os).filter(o =>
     (ft === 'TODOS' || o.tipo === ft) && (fs === 'TODOS' || o.status === fs) &&
     (!q || String(o.id_os) === q || getUserDisplayName(o.Usuario_idUsuario).toLowerCase().includes(q) || getFuncionarioName(o.Funcionario_idFuncionario).toLowerCase().includes(q))
   );
 
   return `
-    <div class="grid-4 fade-in">
-      <button class="card kpi-card ${hl ? 'tutorial-pulse' : ''}" style="text-align:left;" onclick="openOSModal('COLETA_CLIENTE')"><strong class="text-primary">+ Coleta de Cliente</strong><div class="kpi-sub">PF ou PJ (RF35)</div></button>
-      <button class="card kpi-card" style="text-align:left;" onclick="openOSModal('LOCACAO_CACAMBA')"><strong class="text-primary">+ Locação de Caçamba</strong><div class="kpi-sub">Exclusivo PJ (RF36)</div></button>
-      <button class="card kpi-card" style="text-align:left;" onclick="openOSModal('RECEBIMENTO_TERCEIRO')"><strong class="text-primary">+ Recebimento Terceiro</strong><div class="kpi-sub">Coletores parceiros</div></button>
-      <button class="card kpi-card" style="text-align:left;" onclick="openOSModal('VENDA_MATERIAL')"><strong class="text-primary">+ Venda de Material</strong><div class="kpi-sub">Saída de lotes tratados</div></button>
-    </div>
+    ${renderPermissionBanner()}
+    ${sup ? `
+      <div class="grid-4 fade-in">
+        <button class="card kpi-card ${hl ? 'tutorial-pulse' : ''}" style="text-align:left;" onclick="openOSModal('COLETA_CLIENTE')"><strong class="text-primary">+ Coleta de Cliente</strong><div class="kpi-sub">PF ou PJ (RF35)</div></button>
+        <button class="card kpi-card" style="text-align:left;" onclick="openOSModal('LOCACAO_CACAMBA')"><strong class="text-primary">+ Locação de Caçamba</strong><div class="kpi-sub">Exclusivo PJ (RF36)</div></button>
+        <button class="card kpi-card" style="text-align:left;" onclick="openOSModal('RECEBIMENTO_TERCEIRO')"><strong class="text-primary">+ Recebimento Terceiro</strong><div class="kpi-sub">Coletores parceiros</div></button>
+        <button class="card kpi-card" style="text-align:left;" onclick="openOSModal('VENDA_MATERIAL')"><strong class="text-primary">+ Venda de Material</strong><div class="kpi-sub">Saída de lotes tratados</div></button>
+      </div>
+    ` : ''}
 
     <div class="card fade-in" style="overflow:hidden;">
       <div class="toolbar" style="padding:14px 16px; border-bottom:1px solid var(--border);">
-        <input class="input" style="max-width:260px;" type="search" value="${esc(filters.osSearch)}" oninput="filters.osSearch=this.value; renderCurrentPage();" placeholder="Buscar OS, cliente ou funcionário..." />
+        <input class="input" style="max-width:260px;" type="search" value="${esc(filters.osSearch)}" oninput="filters.osSearch=this.value; renderCurrentPage();" placeholder="Buscar por nº OS, cliente ou funcionário..." />
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
           <select class="select" style="width:auto;" onchange="filters.osType=this.value; renderCurrentPage();">
             <option value="TODOS">Todos os Tipos</option>
@@ -1203,7 +1516,8 @@ function renderOrdersPage() {
                 <td style="text-align:right; white-space:nowrap;">
                   ${o.Endereco_idEndereco ? `<button class="btn btn-soft btn-sm" onclick="openOSDetail(${o.id_os}, true)" title="Ver coordenadas e abrir rota no Google Maps ou Waze">Rota GPS</button>` : ''}
                   <button class="btn btn-sm" onclick="openOSDetail(${o.id_os})">Detalhes</button>
-                  ${o.status === 'ABERTA' || o.status === 'EM_ANDAMENTO' ? `<button class="btn btn-primary btn-sm" onclick="openConcludeOSModal(${o.id_os})">Concluir</button> <button class="btn btn-sm text-danger" onclick="openCancelOSModal(${o.id_os})">Cancelar</button>` : ''}
+                  ${o.status === 'ABERTA' || o.status === 'EM_ANDAMENTO' ? `<button class="btn btn-primary btn-sm" onclick="openConcludeOSModal(${o.id_os})">${OS_TYPES[o.tipo].confirmBtn}</button>` : ''}
+                  ${sup && (o.status === 'ABERTA' || o.status === 'EM_ANDAMENTO') ? `<button class="btn btn-sm text-danger" onclick="openCancelOSModal(${o.id_os})">Cancelar</button>` : ''}
                 </td>
               </tr>`).join('') || '<tr><td colspan="7" style="text-align:center;" class="text-muted">Nenhuma OS encontrada.</td></tr>'}
           </tbody>
@@ -1214,6 +1528,7 @@ function renderOrdersPage() {
 }
 
 function openOSModal(defaultType = 'COLETA_CLIENTE', preselectUid = null) {
+  if (!requireSuperior('abrir novas ordens de serviço')) return;
   const today = new Date().toISOString().slice(0, 10);
   openModal('Nova Ordem de Serviço', 'RF35 (Coleta), RF36 (Caçamba PJ), Recebimento de Terceiro e Venda.', `
     <form id="os-form" style="display:flex; flex-direction:column; gap:12px;">
@@ -1300,6 +1615,7 @@ function refreshOSAddress() {
   const addrs = getAddressesByUser(uid);
   document.getElementById('os-addr').innerHTML = addrs.map(a => `<option value="${a.idEndereco}">${esc(a.logradouro)}, ${esc(a.numero)} — ${esc(a.bairro)}</option>`).join('') || '<option value="">Sem endereço</option>';
 }
+
 function getAddressCoords(addr) {
   if (!addr) return null;
   if (typeof addr.latitude === 'number' && typeof addr.longitude === 'number' && !isNaN(addr.latitude) && !isNaN(addr.longitude)) {
@@ -1333,9 +1649,13 @@ function copyCoords(coordStr) {
   }
 }
 function toggleOSRouteBox() { document.getElementById('os-gps-box')?.classList.toggle('hidden'); }
-function toggleOSCoordsEdit() { document.getElementById('os-gps-edit')?.classList.toggle('hidden'); }
+function toggleOSCoordsEdit() {
+  if (!requireSuperior('editar coordenadas fixas do endereço')) return;
+  document.getElementById('os-gps-edit')?.classList.toggle('hidden');
+}
 function saveOSAddressCoords(e, idEndereco, id_os) {
   e.preventDefault();
+  if (!requireSuperior('salvar coordenadas do endereço')) return;
   const lat = parseFloat(document.getElementById('gps-lat-input').value);
   const lng = parseFloat(document.getElementById('gps-lng-input').value);
   if (isNaN(lat) || isNaN(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
@@ -1351,7 +1671,17 @@ function saveOSAddressCoords(e, idEndereco, id_os) {
   }
 }
 
+function setOSInProgress(id) {
+  const o = db.ordem_servico.find(x => x.id_os === id);
+  if (o) {
+    o.status = 'EM_ANDAMENTO';
+    saveDB(); renderCurrentPage(); openOSDetail(id);
+    showToast(`OS #${id} iniciada (Em Andamento)!`, 'info');
+  }
+}
+
 function openOSDetail(id, showRouteInitially = false) {
+  const sup = isSuperior();
   const o = db.ordem_servico.find(x => x.id_os === id); if (!o) return;
   const addr = db.Endereco.find(e => e.idEndereco === o.Endereco_idEndereco);
   const mats = getMaterialsByOS(id);
@@ -1364,7 +1694,7 @@ function openOSDetail(id, showRouteInitially = false) {
 
   openModal(`Ordem de Serviço #${o.id_os}`, `${OS_TYPES[o.tipo].label} • Aberta em ${fmtDateBR(o.data_abertura)}`, `
     <div>${badge(OS_STATUS[o.status].label, OS_STATUS[o.status].color)} ${o.data_conclusao ? `<span class="text-muted" style="margin-left:8px; font-size:12px;">Concluída em ${fmtDateBR(o.data_conclusao)}</span>` : ''}</div>
-    <div class="grid-2" style="padding:12px; background:var(--surface-alt); border:1px solid var(--border); border-radius:10px; font-size:12.5px;">
+    <div class="grid-2" style="padding:12px; background:var(--surface-alt); border:1px solid var(--border); border-radius:12px; font-size:12.5px;">
       <div><span class="text-muted">Solicitante:</span><br/><strong>${esc(getUserDisplayName(o.Usuario_idUsuario))}</strong></div>
       <div><span class="text-muted">Responsável:</span><br/><strong>${esc(getFuncionarioName(o.Funcionario_idFuncionario))}</strong></div>
       <div class="col-span-2 toolbar" style="align-items:flex-start;">
@@ -1374,21 +1704,22 @@ function openOSDetail(id, showRouteInitially = false) {
         </div>
         ${addr ? `<button type="button" class="btn btn-primary btn-sm" onclick="toggleOSRouteBox()">Ver Coordenadas e Rota</button>` : ''}
       </div>
+      ${o.tipo === 'LOCACAO_CACAMBA' ? `<div><span class="text-muted">Qtd. Caçambas:</span><br/><strong>${o.qtd_cacambas || 1} un.</strong></div><div><span class="text-muted">Prazo Locação:</span><br/><strong>${o.prazo_locacao_dias || 7} dias</strong></div>` : ''}
       ${o.observacoes ? `<div class="col-span-2"><span class="text-muted">Observações:</span><br/>${esc(o.observacoes)}</div>` : ''}
       ${o.justificativa_cancelamento ? `<div class="col-span-2 text-danger"><strong>Justificativa:</strong> ${esc(o.justificativa_cancelamento)}</div>` : ''}
     </div>
 
     ${addr && coords ? `
-      <div id="os-gps-box" class="${showRouteInitially ? '' : 'hidden'} fade-in" style="padding:14px; background:var(--primary-soft); border:1.5px solid var(--primary); border-radius:12px; display:flex; flex-direction:column; gap:10px; font-size:12.5px;">
+      <div id="os-gps-box" class="${showRouteInitially ? '' : 'hidden'} fade-in" style="padding:14px; background:var(--primary-soft); border:1.5px solid var(--primary); border-radius:14px; display:flex; flex-direction:column; gap:10px; font-size:12.5px;">
         <div class="toolbar">
           <div>
             <strong>Coordenadas e Navegação do Motorista (GPS)</strong>
-            <div class="text-muted" style="font-size:11.5px;">${coords.isEstimated ? 'Coordenada estimada pelo bairro (ajustável abaixo).' : 'Coordenadas prontas para iniciar a direção.'}</div>
+            <div class="text-muted" style="font-size:11.5px;">${coords.isEstimated ? 'Coordenada estimada pelo bairro.' : 'Coordenadas prontas para iniciar a direção.'}</div>
           </div>
-          <button type="button" class="btn btn-sm" onclick="toggleOSCoordsEdit()">Ajustar GPS</button>
+          ${sup ? `<button type="button" class="btn btn-sm" onclick="toggleOSCoordsEdit()">Ajustar GPS</button>` : ''}
         </div>
 
-        <div class="toolbar" style="padding:10px 12px; background:var(--surface); border:1px solid var(--border); border-radius:9px;">
+        <div class="toolbar" style="padding:10px 12px; background:var(--surface); border:1px solid var(--border); border-radius:10px;">
           <div style="display:flex; gap:18px; flex-wrap:wrap;" class="tabular">
             <div><span class="text-muted" style="display:block; font-size:11px;">Latitude</span><strong class="mono" style="font-size:13.5px;">${coords.lat.toFixed(6)}</strong></div>
             <div><span class="text-muted" style="display:block; font-size:11px;">Longitude</span><strong class="mono" style="font-size:13.5px;">${coords.lng.toFixed(6)}</strong></div>
@@ -1396,7 +1727,7 @@ function openOSDetail(id, showRouteInitially = false) {
           <button type="button" class="btn btn-sm" onclick="copyCoords('${coordText}')">Copiar coordenadas</button>
         </div>
 
-        <form id="os-gps-edit" class="hidden" onsubmit="saveOSAddressCoords(event, ${addr.idEndereco}, ${o.id_os})" style="display:grid; grid-template-columns:1fr 1fr auto; gap:8px; align-items:end; padding:10px; background:var(--surface); border:1px solid var(--border); border-radius:9px;">
+        <form id="os-gps-edit" class="hidden" onsubmit="saveOSAddressCoords(event, ${addr.idEndereco}, ${o.id_os})" style="display:grid; grid-template-columns:1fr 1fr auto; gap:8px; align-items:end; padding:10px; background:var(--surface); border:1px solid var(--border); border-radius:10px;">
           <div><label class="field-label">Latitude</label><input id="gps-lat-input" class="input mono" type="number" step="0.000001" required value="${coords.lat.toFixed(6)}" /></div>
           <div><label class="field-label">Longitude</label><input id="gps-lng-input" class="input mono" type="number" step="0.000001" required value="${coords.lng.toFixed(6)}" /></div>
           <button type="submit" class="btn btn-primary btn-sm">Salvar</button>
@@ -1413,30 +1744,47 @@ function openOSDetail(id, showRouteInitially = false) {
     ` : ''}
 
     ${mats.length ? `<div style="font-size:12.5px;"><strong>Materiais vinculados:</strong>${mats.map(i => `<div class="toolbar" style="margin-top:6px; padding:8px; border:1px solid var(--border); border-radius:8px;"><span>#${i.material.id_material} ${esc(i.material.tipo)}</span><strong class="tabular">${fmtKg(i.peso_efetivo_kg || i.material.peso_kg)}</strong></div>`).join('')}</div>` : ''}
-    ${o.status === 'ABERTA' || o.status === 'EM_ANDAMENTO' ? `<div class="modal-foot"><button class="btn btn-primary" onclick="openConcludeOSModal(${o.id_os})">Registrar Peso & Concluir (RF38)</button><button class="btn text-danger" onclick="openCancelOSModal(${o.id_os})">Cancelar OS (RF39)</button></div>` : ''}
+    ${o.status === 'ABERTA' || o.status === 'EM_ANDAMENTO' ? `
+      <div class="modal-foot">
+        ${o.status === 'ABERTA' ? `<button class="btn" onclick="setOSInProgress(${o.id_os})">Iniciar Serviço</button>` : ''}
+        <button class="btn btn-primary" onclick="openConcludeOSModal(${o.id_os})">${OS_TYPES[o.tipo].confirmBtn} (RF38)</button>
+        ${sup ? `<button class="btn text-danger" onclick="openCancelOSModal(${o.id_os})">Cancelar OS (RF39)</button>` : ''}
+      </div>` : ''}
   `);
 }
+
 function openConcludeOSModal(id) {
+  const sup = isSuperior();
   const o = db.ordem_servico.find(x => x.id_os === id); if (!o) return;
   const mats = getMaterialsByOS(id);
-  openModal(`Concluir OS #${id} (RF38)`, 'Informe a pesagem real coletada/vendida.', `
+  openModal(`${OS_TYPES[o.tipo].confirmBtn} — OS #${id} (RF38)`, 'Informe a pesagem real coletada e confirme a conclusão do serviço.', `
     <form id="conc-form" style="display:flex; flex-direction:column; gap:12px;">
-      ${mats.map(i => `<div class="toolbar" style="padding:8px; border:1px solid var(--border); border-radius:8px;"><span>#${i.material.id_material} ${esc(i.material.tipo)}</span><input type="number" step="0.001" data-mid="${i.material.id_material}" value="${i.peso_efetivo_kg || i.material.peso_kg}" class="input cos-p tabular" style="width:110px;" /></div>`).join('') || '<p class="text-muted" style="margin:0;">A OS será marcada como Concluída com a data de hoje.</p>'}
+      ${sup ? `
+        <div>
+          <label class="field-label">Funcionário Responsável</label>
+          <select id="cos-func" class="select">
+            ${db.Funcionario.map(f => `<option value="${f.idFuncionario}" ${f.idFuncionario === o.Funcionario_idFuncionario ? 'selected' : ''}>${esc(f.nomeCompleto)}</option>`).join('')}
+          </select>
+        </div>
+      ` : ''}
+      ${mats.map(i => `<div class="toolbar" style="padding:8px; border:1px solid var(--border); border-radius:8px;"><span>#${i.material.id_material} ${esc(i.material.tipo)}</span><input type="number" step="0.001" data-mid="${i.material.id_material}" value="${i.peso_efetivo_kg || i.material.peso_kg}" class="input cos-p tabular" style="width:110px;" /></div>`).join('') || '<p class="text-muted" style="margin:0;">A OS será confirmada como Concluída com a data de hoje.</p>'}
       <div class="modal-foot"><button type="button" class="btn" onclick="closeModal()">Voltar</button><button type="submit" class="btn btn-primary">Confirmar Conclusão ✓</button></div>
     </form>
   `);
   document.getElementById('conc-form').onsubmit = (e) => {
     e.preventDefault();
+    if (sup && document.getElementById('cos-func')) o.Funcionario_idFuncionario = Number(document.getElementById('cos-func').value);
     o.status = 'CONCLUIDA'; o.data_conclusao = new Date().toISOString().slice(0, 10);
     document.querySelectorAll('.cos-p').forEach(inp => {
       const mid = Number(inp.dataset.mid), p = parseFloat(inp.value) || 0;
       const l = db.ordem_servico_material.find(x => x.ordem_servico_id_os === id && x.material_id_material === mid); if (l) l.peso_efetivo_kg = p;
       const m = db.material.find(x => x.id_material === mid); if (m) { m.peso_kg = p; if (o.tipo === 'VENDA_MATERIAL') m.status = 'VENDIDO'; }
     });
-    saveDB(); closeModal(); renderCurrentPage(); showToast(`OS #${id} concluída!`);
+    saveDB(); closeModal(); renderCurrentPage(); showToast(`OS #${id} confirmada e concluída!`);
   };
 }
 function openCancelOSModal(id) {
+  if (!requireSuperior('cancelar ordens de serviço')) return;
   openModal(`Cancelar OS #${id} (RF39)`, 'Informe a justificativa do cancelamento.', `
     <form id="can-form" style="display:flex; flex-direction:column; gap:12px;">
       <textarea id="can-j" class="textarea" rows="3" required placeholder="Motivo do cancelamento..."></textarea>
@@ -1455,19 +1803,21 @@ function openCancelOSModal(id) {
 // ============================================================================
 const TABLES = ['Usuario', 'Cargo', 'Funcionario', 'tb_pessoa_fisica', 'tb_pessoa_juridica', 'Endereco', 'Telefone', 'Horarios', 'RegistrosDeHorarios', 'material', 'ordem_servico', 'ordem_servico_material'];
 function renderDatabasePage() {
+  const sup = isSuperior();
   const sel = subTab.dbTable || 'Usuario';
   const rows = db[sel] || [];
   const cols = rows.length ? Object.keys(rows[0]) : [];
   return `
+    ${renderPermissionBanner()}
     <div class="card card-pad toolbar fade-in">
       <div><strong>12 Tabelas Normalizadas (DIAGRAMA_ATUAL_16-11-26.mwb)</strong><div class="text-muted" style="font-size:12px;">Espelho em tempo real dos dados cadastrados no MVP.</div></div>
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
         <button class="btn btn-primary" onclick="exportSQLDump()">Baixar Dump SQL (.sql)</button>
-        <button class="btn" onclick="resetDemoDatabase()">Restaurar Dados Demo</button>
+        ${sup ? `<button class="btn" onclick="resetDemoDatabase()">Restaurar Dados Demo</button>` : ''}
       </div>
     </div>
     <div class="grid-4 fade-in">
-      ${TABLES.map(t => `<button class="tab-btn ${sel === t ? 'active' : ''}" style="display:flex; justify-content:space-between;" onclick="subTab.dbTable='${t}'; renderCurrentPage();"><span class="mono">${t}</span><span class="tabular">${(db[t] || []).length}</span></button>`).join('')}
+      ${TABLES.map(t => `<button class="tab-btn ${sel === t ? 'active' : ''}" style="display:flex; justify-content:space-between; border:1px solid var(--border);" onclick="subTab.dbTable='${t}'; renderCurrentPage();"><span class="mono">${t}</span><span class="tabular">${(db[t] || []).length}</span></button>`).join('')}
     </div>
     <div class="card fade-in" style="overflow:hidden;">
       <div style="padding:12px 16px; border-bottom:1px solid var(--border); font-weight:700;" class="mono">${sel} (${rows.length} registros)</div>
@@ -1495,6 +1845,7 @@ function exportSQLDump() {
   showToast('Dump SQL baixado com sucesso!');
 }
 function resetDemoDatabase() {
+  if (!requireSuperior('restaurar os dados do banco')) return;
   confirmAction('Restaurar Dados Iniciais', 'Restaurar as 12 tabelas para os dados de exemplo de Garanhuns/PE?', 'Restaurar', () => {
     db = getSeedData(); saveDB(); renderCurrentPage(); showToast('Dados iniciais restaurados!');
   });
@@ -1504,23 +1855,23 @@ function resetDemoDatabase() {
 // CENTRAL DE AJUDA
 // ============================================================================
 function openHelpModal() {
-  openModal('Central de Ajuda — ReciclAgreste', 'Orientações rápidas e acesso aos tutoriais.', `
-    <div class="toolbar" style="padding:12px; background:var(--primary-soft); border-radius:10px;">
+  openModal('Central de Ajuda — ReciclAgreste', 'Orientações rápidas, permissões e tutoriais.', `
+    <div class="toolbar" style="padding:12px; background:var(--primary-soft); border-radius:12px;">
       <div><strong>Precisa de um passo a passo guiado?</strong><div class="text-muted" style="font-size:12px;">Tutoriais opcionais disponíveis a qualquer momento.</div></div>
       <div style="display:flex; gap:6px; flex-wrap:wrap;">
         <button class="btn btn-primary btn-sm" onclick="startTutorial(1)">Tutorial 1 (Cadastros)</button>
         <button class="btn btn-sm" onclick="startTutorial(2)">Tutorial 2 (Serviços)</button>
       </div>
     </div>
-    <details open style="padding:10px; border:1px solid var(--border); border-radius:10px;">
-      <summary class="fw-semi" style="cursor:pointer;">1. Ordem recomendada de cadastro</summary>
-      <p class="text-muted" style="margin:6px 0 0; font-size:12.5px;">Cadastre primeiro os <strong>Cargos</strong>, depois os <strong>Funcionários</strong> e em seguida os <strong>Clientes PF/PJ ou Terceiros</strong>. Depois disso já é possível registrar Materiais e abrir Ordens de Serviço.</p>
+    <details open style="padding:10px; border:1px solid var(--border); border-radius:12px;">
+      <summary class="fw-semi" style="cursor:pointer;">1. Como funcionam os Níveis de Permissão?</summary>
+      <p class="text-muted" style="margin:6px 0 0; font-size:12.5px;">Em <strong>Funcionários & Cargos</strong>, ao editar um Cargo ou Funcionário você escolhe entre <strong>Cargo Superior</strong> (Coordenadores/Supervisores — acesso total para ver, criar, editar e apagar) e <strong>Operacional</strong> (demais cargos — visualizam tudo e fazem confirmações simples: confirmar coleta feita, triagem completa e horários de início e fim). Use o botão <strong>Trocar</strong> no menu lateral para testar ao vivo!</p>
     </details>
-    <details style="padding:10px; border:1px solid var(--border); border-radius:10px;">
+    <details style="padding:10px; border:1px solid var(--border); border-radius:12px;">
       <summary class="fw-semi" style="cursor:pointer;">2. Onde ficam os Terceiros (coletores parceiros)?</summary>
       <p class="text-muted" style="margin:6px 0 0; font-size:12.5px;">Na aba <strong>Clientes & Terceiros → Terceiros / Coletores</strong> (unificados via <code>Usuario.tipoUsuario = 'TERCEIRO'</code>) e vinculados nas OS do tipo <strong>Recebimento de Terceiro</strong>.</p>
     </details>
-    <details style="padding:10px; border:1px solid var(--border); border-radius:10px;">
+    <details style="padding:10px; border:1px solid var(--border); border-radius:12px;">
       <summary class="fw-semi" style="cursor:pointer;">3. Por que só PJ aparece na Locação de Caçamba?</summary>
       <p class="text-muted" style="margin:6px 0 0; font-size:12.5px;">Regra do <strong>RF36</strong>: o aluguel de caçambas é exclusivo para <strong>Clientes Pessoa Jurídica (PJ)</strong>.</p>
     </details>

@@ -36,6 +36,7 @@ CREATE TABLE Cargo (
   nomeCargo VARCHAR(100) NOT NULL,
   valorSalario DOUBLE NOT NULL,
   descricao TEXT NOT NULL,
+  nivelPermissao ENUM('SUPERIOR', 'OPERACIONAL') NOT NULL DEFAULT 'OPERACIONAL',
   PRIMARY KEY (idCargo)
 ) ENGINE=InnoDB;
 
@@ -48,6 +49,7 @@ CREATE TABLE Funcionario (
   cpf VARCHAR(11) NOT NULL,
   matricula VARCHAR(10) NULL,
   email VARCHAR(150) NULL,
+  nivelPermissao ENUM('HERDAR_CARGO', 'SUPERIOR', 'OPERACIONAL') NOT NULL DEFAULT 'HERDAR_CARGO',
   Usuario_idUsuario INT NOT NULL,
   Cargo_idCargo INT NOT NULL,
   PRIMARY KEY (idFuncionario),
@@ -234,10 +236,10 @@ CREATE TABLE ordem_servico_material (
 -- DADOS INICIAIS DE EXEMPLO (Garanhuns / Agreste Pernambucano)
 -- ============================================================================
 
-INSERT INTO Cargo (nomeCargo, valorSalario, descricao) VALUES
-  ('Motorista Coletor', 2450.00, 'Responsável pelas rotas de coleta de recicláveis e entrega/retirada de caçambas.'),
-  ('Operador de Triagem', 1850.00, 'Responsável pela separação, pesagem e classificação dos materiais recebidos.'),
-  ('Coordenador Operacional', 3600.00, 'Gerencia ordens de serviço, equipe de campo, atendimento a clientes e vendas.');
+INSERT INTO Cargo (nomeCargo, valorSalario, descricao, nivelPermissao) VALUES
+  ('Motorista Coletor', 2450.00, 'Responsável pelas rotas de coleta de recicláveis e entrega/retirada de caçambas.', 'OPERACIONAL'),
+  ('Operador de Triagem', 1850.00, 'Responsável pela separação, pesagem e classificação dos materiais recebidos.', 'OPERACIONAL'),
+  ('Coordenador Operacional', 3600.00, 'Gerencia ordens de serviço, equipe de campo, atendimento a clientes e vendas.', 'SUPERIOR');
 
 INSERT INTO Usuario (idUsuario, tipoUsuario, login, senhaHash) VALUES
   (1, 'FUNCIONARIO', 'admin', 'demo_admin_1234'),
@@ -249,10 +251,10 @@ INSERT INTO Usuario (idUsuario, tipoUsuario, login, senhaHash) VALUES
   (7, 'CLIENTE_PJ', NULL, NULL),
   (8, 'TERCEIRO', NULL, NULL);
 
-INSERT INTO Funcionario (nomeCompleto, cpf, matricula, email, Usuario_idUsuario, Cargo_idCargo) VALUES
-  ('Raniel Honorato da Silva', '11122233344', 'REC-001', 'raniel@reciclagreste.com.br', 1, 3),
-  ('Vinicius da Silva Tavares', '22233344455', 'REC-002', 'vinicius@reciclagreste.com.br', 2, 2),
-  ('Carlos Eduardo Bezerra', '33344455566', 'REC-003', 'carlos@reciclagreste.com.br', 3, 1);
+INSERT INTO Funcionario (nomeCompleto, cpf, matricula, email, nivelPermissao, Usuario_idUsuario, Cargo_idCargo) VALUES
+  ('Raniel Honorato da Silva', '11122233344', 'REC-001', 'raniel@reciclagreste.com.br', 'HERDAR_CARGO', 1, 3),
+  ('Vinicius da Silva Tavares', '22233344455', 'REC-002', 'vinicius@reciclagreste.com.br', 'HERDAR_CARGO', 2, 2),
+  ('Carlos Eduardo Bezerra', '33344455566', 'REC-003', 'carlos@reciclagreste.com.br', 'HERDAR_CARGO', 3, 1);
 
 INSERT INTO tb_pessoa_fisica (nome, data_nascimento, email, cpf, Usuario_idUsuario) VALUES
   ('Maria Aparecida Ferreira', '1986-04-12', 'maria.ferreira@email.com', '44455566677', 4),
